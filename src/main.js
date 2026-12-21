@@ -6,12 +6,12 @@ import {dstr,isObj,parseDate,validateProgram,PLAN_TEMPLATE,profileErrors} from "
 import {startOfDay,weekDayOf} from "./model/dates";
 import {newUpload,checkUpload} from "./model/upload";
 import {tickFragment} from "./model/train";
-import {dayCards,clampCard,openingCard,exerciseComplete,cardAfterTick} from "./model/cards";
+import {dayCards,clampCard,openingCard,exerciseComplete,cardAfterTick,manualRest} from "./model/cards";
 import {planBlock,pickBlock as pickBlockIn,nextFreeMonday} from "./model/block";
 import {TEMPLATES} from "./templates";
 import {sessionId,weekId,logsOf,merge,autoDone} from "./model/logs";
 import * as stats from "./model/stats";
-import {restAfterTick,addRestTime} from "./model/rest";
+import {restAfterTick,addRestTime,startRest} from "./model/rest";
 import {recordsFor} from "./model/records";
 import {planChange,withDismissed} from "./model/change";
 import {plateSetup} from "./model/plates";
@@ -176,6 +176,10 @@ const trainActions={
   setNotes:v=>{const {week:w,day:d}=S.view;patchSess(w,d,{notes:v})},
   toggleDone:()=>{const {week:w,day:d}=S.view,s=getSess(w,d,true);patchSess(w,d,{done:!s.done});render()},
   commit:()=>requestRender(),
+  // A rest started or stopped by hand on an exercise card; the rest bar runs it as it runs one started by a tick.
+  startRest:ex=>{const {week:w,day:d}=S.view,r=manualRest(ex,getSess(w,d));if(!r)return;
+    S.rest=startRest(browserClock.now(),r.seconds,r.after);restDevice.begin();render()},
+  stopRest:()=>restActions.onClose(),
   goToCard:i=>{const dk=deck();if(!dk)return;setCard(dk.key,clampCard(i,dk.cards.length));render();window.scrollTo(0,0)},
 };
 // Templates start after every existing block; the request is copied for the lifter to paste into Claude.
@@ -222,7 +226,7 @@ function content(v){
   if(v.tab==='week')return weekLogView({block:B,logs:logs(),week:v.week,checkin:getWeek(v.week),records:records(),actions:weekLogActions});
   if(v.tab==='records')return recordsView({blockName:B.name,records:records()});
   if(v.tab==='compare')return compareView({block:B,stats:[...Array(B.weeks)].map((_,i)=>weekStats(i+1)),currentWeek:TODAY.w,goToWeek:blockActions.goToWeek});
-  return trainDayView({block:B,logs:logs(),week:v.week,day:v.day,records:records(),plates:plateSetup(D.profile),card:deck()?.at??0,actions:trainActions},changeBanner());
+  return trainDayView({block:B,logs:logs(),week:v.week,day:v.day,records:records(),plates:plateSetup(D.profile),resting:!!S.rest,card:deck()?.at??0,actions:trainActions},changeBanner());
 }
 
 async function saveUpload(){

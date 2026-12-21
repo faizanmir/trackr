@@ -11,6 +11,8 @@ import {prevEntry} from '../model/stats';
 import type {Seg} from '../model/train';
 import {plainText, prescription, prevLine, setInputSpec, setTarget} from '../model/train';
 import {DraftField} from './DraftField';
+import {manualRest} from '../model/cards';
+import {clock} from '../model/rest';
 import {setKey} from '../model/records';
 import type {TrainDayProps} from './TrainDay';
 
@@ -21,7 +23,7 @@ function Segs({segs}: {segs: Seg[]}) {
   return <>{segs.map((x, i) => x.strong ? <strong key={i}>{x.text}</strong> : x.text)}</>;
 }
 
-export function Exercise({block, logs, week: w, day: d, records, plates, actions, ex, s}: TrainDayProps & {ex: BlockItem; s: Session}) {
+export function Exercise({block, logs, week: w, day: d, records, plates, resting, actions, ex, s}: TrainDayProps & {ex: BlockItem; s: Session}) {
   const custom = ex.fields.join() !== DEFAULT_FIELDS.join();
   const label = (f: keyof typeof COL) => ({load: block.units, reps: 'Reps', rpe: 'RPE', time: 'Time', distance: block.distanceUnit})[f];
   return <div className={'ex' + (ex.track ? ' main' : '')}>
@@ -59,7 +61,16 @@ export function Exercise({block, logs, week: w, day: d, records, plates, actions
         : <DraftField key={f.id} id={id} data-xf={f.id} data-ex={ex.id} stored={v} placeholder={f.label} aria-label={f.label}
           onType={val => actions.setExtra(ex.id, f.id, val)} onCommit={actions.commit} />;
     })}</div>}
+    <RestButton ex={ex} s={s} resting={!!resting} actions={actions} />
   </div>;
+}
+
+/** Starts the plan's rest for the last ticked set by hand, or stops the rest that is running. */
+function RestButton({ex, s, resting, actions}: {ex: BlockItem; s: Session; resting: boolean; actions: TrainDayProps['actions']}) {
+  if (resting) return <button className="btn ghost rest-btn" id={'rest-stop-' + ex.id} onClick={actions.stopRest}>■ Stop rest</button>;
+  const r = manualRest(ex, s);
+  return r && <button className="btn ghost rest-btn" id={'rest-start-' + ex.id} title={`Rest after ${r.after}`}
+    onClick={() => actions.startRest(ex)}>▶ Start rest {clock(r.seconds)}</button>;
 }
 
 function Prev({block, ex, w, prev, cur, id}: {block: Block; ex: BlockItem; w: number; prev: SetLog; cur: SetLog; id: string}) {

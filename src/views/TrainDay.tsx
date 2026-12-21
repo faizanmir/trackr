@@ -30,6 +30,10 @@ export interface TrainDayActions {
   commit(): void;
   /** Open another card of the day's deck. */
   goToCard(i: number): void;
+  /** Start the plan's rest for this exercise's last ticked set (model/cards manualRest). */
+  startRest(ex: BlockItem): void;
+  /** Stop the running rest. */
+  stopRest(): void;
 }
 export interface TrainDayProps {
   block: Block;
@@ -40,6 +44,8 @@ export interface TrainDayProps {
   records?: Records;
   /** The lifter's bar and plates: every set with a kg load shows the plates per side. Absent, or a plan in lb, shows none. */
   plates?: PlateSetup;
+  /** A rest timer is running: exercise cards offer to stop it instead of starting one. */
+  resting?: boolean;
   /** The card on screen, counted from 0 (see model/cards); ignored on rest and recovery days. */
   card: number;
   actions: TrainDayActions;

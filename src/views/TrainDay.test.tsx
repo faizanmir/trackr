@@ -17,7 +17,7 @@ const plan = testPlan();
 const block = planBlock('t', plan);
 
 const acts = () => ({toggleWarm: vi.fn(), tickSet: vi.fn(), typeSet: vi.fn(), setExtra: vi.fn(), setReady: vi.fn(), setNotes: vi.fn(),
-  toggleDone: vi.fn(), commit: vi.fn(), goToCard: vi.fn()});
+  toggleDone: vi.fn(), commit: vi.fn(), goToCard: vi.fn(), startRest: vi.fn(), stopRest: vi.fn()});
 
 // Monday's cards: 0 warm-up, 1 Bench, 2 Row, 3 Dips, 4 finish.
 function setup(week: number, day: number, sessions: Record<string, Session> = {}, b = block, card = 0) {
@@ -265,4 +265,32 @@ test('the arrow keys move the deck, except while typing in a field', async () =>
   await userEvent.click(screen.getByLabelText('Bench set 1 weight'));
   await userEvent.keyboard('{ArrowLeft}{ArrowRight}');
   expect(actions.goToCard).toHaveBeenCalledTimes(2);
+});
+
+const restful = planBlock('t', {...plan, days: {...plan.days, 'w1-mon': {...plan.days['w1-mon'],
+  items: (plan.days['w1-mon'] as {items: object[]}).items.map((it, i) => i === 0 ? {...it, rest: 180} : it)}}} as typeof plan);
+const restSetup = (resting: boolean, card = 1, sessions: Record<string, Session> = {}) => {
+  const actions = acts();
+  return {...render(<TrainDay block={restful} logs={logsOf(restful, sessions, {})} week={1} day={0} card={card} resting={resting} actions={actions} />), actions};
+};
+
+test('an exercise the plan gives a rest time offers to start that rest by hand', async () => {
+  const {actions} = restSetup(false);
+  await userEvent.click(screen.getByRole('button', {name: '▶ Start rest 3:00'}));
+  expect(actions.startRest).toHaveBeenCalledWith(expect.objectContaining({id: 'bench'}));
+});
+
+test('an exercise with no rest time in the plan offers no rest to start', () => {
+  restSetup(false, 2);
+  expect(screen.queryByRole('button', {name: /Start rest/})).toBeNull();
+});
+
+test('while a rest runs, every exercise card offers to stop it, with or without a rest time in the plan', async () => {
+  for (const card of [1, 2]) {
+    const {actions, unmount} = restSetup(true, card);
+    expect(screen.queryByRole('button', {name: /Start rest/})).toBeNull();
+    await userEvent.click(screen.getByRole('button', {name: '■ Stop rest'}));
+    expect(actions.stopRest).toHaveBeenCalledTimes(1);
+    unmount();
+  }
 });
