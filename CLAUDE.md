@@ -1,6 +1,6 @@
 # CLAUDE.md — trackr
 
-Checked against the code on 14 Dec 2026 (commit `a351d3e`). If code and this file disagree, the code wins: fix this file.
+Checked against the code on 21 Dec 2026 (commit `706cbcd`). If code and this file disagree, the code wins: fix this file.
 
 ## What this is
 
@@ -72,17 +72,19 @@ The live app is in daily use with real Firestore data and real Google sign-in.
 - `records`: best sets and "new best".
 - `change`: plan-change banner.
 - `plates`: profile plate rows; `platesFor` is an exact search with only the pairs owned, falling back to the closest below.
+- `cards`: the Train tab's card deck: the cards of a day, the card a day opens on, the move after a tick, a rest started by hand.
 - `test-plan.ts` is a fixture.
 
 **`src/views/`:**
 - Layout and screens: `Shell` (header, tabs, week and day strips, footer), `Gate`, `EmptyState`, `Profile`.
-- Tabs, in order: `TrainDay`, `WeekLog`, `CompareTab`, `RecordsTab`, `BlockTab`, `Rules`.
+- Tabs, in order: `TrainDay` (a deck: start card, one `ExerciseCard` per exercise, finish card), `WeekLog`, `CompareTab`, `RecordsTab`, `BlockTab`, `Rules`.
 - Parts: `RestTimer`, `ChangeBanner`, `FieldForm` (check-in and readiness), `TemplatesCard`, `UploadCard`, `DataCard`,
   `BadPrograms`, `Charts`, `DraftField`.
 
 **`program.js` exports used most:**
 - Checks: `validateProgram` (calls `validatePlanV2` for version 2), `strictPlanErrors` (refused on save),
   `templateErrors`, `profileErrors`, `overlapErrors`.
+- Edits: `applyPlanOps` (the named ops behind MCP `edit_program`; days by key, exercises by id, sets from 1).
 - Upload: `parsePlanJSON`.
 - Data: `PLAN_TEMPLATE` (the "Download example plan" file), `blockSpans`.
 - The plan format is documented in the comment under `// ---------- Plan format, version 2 ----------`.
@@ -115,6 +117,8 @@ backup but never read. Local storage keys: `trackr-view` (last tab), `trackr-see
   then merge-writes only the changed fields.
   - **Read prior values (e.g. `done`) before patching.**
   - Signing out sends any edit still waiting first.
+- **Train deck:** `S.view.card` is `{key: "<block>~<week>~<day>", i}`; on any other day the deck opens where
+  `openingCard` says. Ticking the last required set of an exercise moves to the next card; typing never does.
 - **Reads:** a document with an unsent edit ignores incoming snapshots.
   - A snapshot with no document changes doesn't redraw, after its collection's first.
   - The page doesn't redraw while an input has focus: `requestRender` waits for focus to leave.
@@ -134,9 +138,11 @@ backup but never read. Local storage keys: `trackr-view` (last tab), `trackr-see
   - `firestore.js`: data adapters. OAuth state lives in top-level `mcp_*` collections.
   - `tools.js`: the tools. `templates.js`: loads `templates/*.json` and leaves out any that fails `templateErrors`.
 - **Owner:** `OWNER_UID` comes from the gitignored `functions/.env`. Never commit it.
-- **Tools (12):**
-  - Blocks: `list_blocks`, `get_program`, `get_logs`, `program_format`, `save_program` (optional `reason` becomes
-    `lastChange`), `delete_program`, `list_program_versions`, `restore_program_version`.
+- **Tools (13):**
+  - Blocks: `list_blocks`, `get_program` (returns `revision`, the document's update time), `get_logs`, `program_format`,
+    `save_program` (new blocks and whole rewrites; optional `reason` becomes `lastChange`), `edit_program` (named ops on a
+    saved block, with the `revision` read; refused if the block changed since; `dry_run` shows the changes),
+    `delete_program`, `list_program_versions`, `restore_program_version`.
   - Templates: `list_templates`, `get_template`.
   - Profile: `get_profile`, `save_profile`.
   - **Prompt:** `review_week`.
@@ -165,7 +171,7 @@ firebase functions:log --only mcp                   # server logs
     --moduleResolution bundler --target es2022 --lib es2022,dom,dom.iterable --types vite/client src/main.js \
     | grep -E "TS1[0-9]{3}:|TS2304|TS2552|TS2305|TS2724|TS5|TS2554"
   ```
-- **Last results:** 335 app tests and 55 server tests, all passing. The build warns that the bundle (~680 kB) is over 500 kB; this is known and harmless.
+- **Last results:** 353 app tests and 80 server tests, all passing. The build warns that the bundle (~680 kB) is over 500 kB; this is known and harmless.
 
 ## Working rules for this repo
 
