@@ -85,6 +85,7 @@ The live app is in daily use with real Firestore data and real Google sign-in.
 - Checks: `validateProgram` (calls `validatePlanV2` for version 2), `strictPlanErrors` (refused on save),
   `templateErrors`, `profileErrors`, `overlapErrors`.
 - Edits: `applyPlanOps` (the named ops behind MCP `edit_program`; days by key, exercises by id, sets from 1).
+- Logged ids: `loggedIdErrors(plan, logs)`, run by every MCP plan write inside its transaction.
 - Upload: `parsePlanJSON`.
 - Data: `PLAN_TEMPLATE` (the "Download example plan" file), `blockSpans`.
 - The plan format is documented in the comment under `// ---------- Plan format, version 2 ----------`.
@@ -171,7 +172,7 @@ firebase functions:log --only mcp                   # server logs
     --moduleResolution bundler --target es2022 --lib es2022,dom,dom.iterable --types vite/client src/main.js \
     | grep -E "TS1[0-9]{3}:|TS2304|TS2552|TS2305|TS2724|TS5|TS2554"
   ```
-- **Last results:** 353 app tests and 80 server tests, all passing. The build warns that the bundle (~680 kB) is over 500 kB; this is known and harmless.
+- **Last results:** 353 app tests and 90 server tests, all passing. The build warns that the bundle (~680 kB) is over 500 kB; this is known and harmless.
 
 ## Working rules for this repo
 
@@ -179,7 +180,8 @@ firebase functions:log --only mcp                   # server logs
 - **Releases:** the user has asked for each step to be committed, pushed and deployed. Ask before anything that costs money or can't be undone.
 - **Dependencies:** they are exactly those in the two `package.json` files. Ask before adding any.
 - **Don't:**
-  - change exercise IDs in a plan that has logs (logs are keyed by exercise ID);
+  - change exercise IDs in a plan that has logs (logs are keyed by exercise ID). The MCP server refuses it; the app's
+    JSON upload does not check it;
   - switch auth to redirect, loosen `firestore.rules`, or add an email allowlist to the rules (the repo is public);
   - put the user's personal data (email, UID) in commits or external requests.
     Earlier commits carry the user's git author email and the old HLM program text.
