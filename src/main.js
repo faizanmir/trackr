@@ -6,6 +6,7 @@ import {dstr,isObj,parseDate,validateProgram,PLAN_TEMPLATE,profileErrors} from "
 import {startOfDay,weekDayOf} from "./model/dates";
 import {newUpload,checkUpload} from "./model/upload";
 import {tickFragment} from "./model/train";
+import {dayCards,clampCard,openingCard,exerciseComplete,cardAfterTick} from "./model/cards";
 import {planBlock,pickBlock as pickBlockIn,nextFreeMonday} from "./model/block";
 import {TEMPLATES} from "./templates";
 import {sessionId,weekId,logsOf,merge,autoDone} from "./model/logs";
@@ -147,13 +148,24 @@ const restActions={
   onClose:()=>{S.rest=null;restDevice.release();render()},
   onEnd:()=>restDevice.ring(),
 };
+// ---------- Card deck ----------
+// The Train tab shows one card of the day at a time. S.view.card remembers the card the lifter moved to, with the
+// block, week and day it belongs to; on any other day the deck opens where model/cards says.
+function deck(){const {week:w,day:d}=S.view,day=B.day(w,d);if(day.type!=='train')return null;
+  const cards=dayCards(B,day),key=`${B.id}~${w}~${d}`,c=S.view.card;
+  return {cards,key,at:c&&c.key===key?clampCard(c.i,cards.length):openingCard(cards,getSess(w,d))}}
+const setCard=(key,i)=>{S.view.card={key,i}};
+// Moves to the next card when a tick completed its exercise. dk and was are read before the tick is stored: after it,
+// the opening card may already be the next one. Typing never moves the deck: the field would go from under the thumb.
+function advanceAfter(dk,ex,was){if(!dk)return;const {week:w,day:d}=S.view;
+  setCard(dk.key,cardAfterTick(dk.at,dk.cards.length,was,exerciseComplete(ex,getSess(w,d))))}
 // Every Train-day action acts on the day on screen.
 const trainActions={
   toggleWarm:i=>{const {week:w,day:d}=S.view,s=getSess(w,d,true);patchSess(w,d,{warm:{[i]:!(s.warm||{})[i]}});render()},
   tickSet:(ex,si)=>{const {week:w,day:d}=S.view,s=getSess(w,d,true);const cur=((s.sets||{})[ex.id]||{})[si]||{};
     // Read before the patch: it merges into the stored set, which cur may be.
-    const wasDone=!!cur.done,frag=tickFragment(ex,ex.sets[si],cur);
-    patchSess(w,d,{sets:{[ex.id]:{[si]:frag}}});restAfter(ex,si,wasDone,frag.done);render()},
+    const wasDone=!!cur.done,frag=tickFragment(ex,ex.sets[si],cur),dk=deck(),was=exerciseComplete(ex,s);
+    patchSess(w,d,{sets:{[ex.id]:{[si]:frag}}});restAfter(ex,si,wasDone,frag.done);advanceAfter(dk,ex,was);render()},
   typeSet:(ex,si,key,v)=>{const {week:w,day:d}=S.view,s=getSess(w,d,true);const frag={[key]:v};
     const wasDone=!!(((s.sets||{})[ex.id]||{})[si]||{}).done;
     const auto=autoDone(s,ex,si,key,v);if(auto!==null)frag.done=auto;
@@ -164,6 +176,7 @@ const trainActions={
   setNotes:v=>{const {week:w,day:d}=S.view;patchSess(w,d,{notes:v})},
   toggleDone:()=>{const {week:w,day:d}=S.view,s=getSess(w,d,true);patchSess(w,d,{done:!s.done});render()},
   commit:()=>requestRender(),
+  goToCard:i=>{const dk=deck();if(!dk)return;setCard(dk.key,clampCard(i,dk.cards.length));render();window.scrollTo(0,0)},
 };
 // Templates start after every existing block; the request is copied for the lifter to paste into Claude.
 const templatesProps=()=>({templates:TEMPLATES,maxes:D.profile.maxes,start:nextFreeMonday(allBlocks().list,today()),copy:t=>navigator.clipboard.writeText(t)});
@@ -209,7 +222,7 @@ function content(v){
   if(v.tab==='week')return weekLogView({block:B,logs:logs(),week:v.week,checkin:getWeek(v.week),records:records(),actions:weekLogActions});
   if(v.tab==='records')return recordsView({blockName:B.name,records:records()});
   if(v.tab==='compare')return compareView({block:B,stats:[...Array(B.weeks)].map((_,i)=>weekStats(i+1)),currentWeek:TODAY.w,goToWeek:blockActions.goToWeek});
-  return trainDayView({block:B,logs:logs(),week:v.week,day:v.day,records:records(),plates:plateSetup(D.profile),actions:trainActions},changeBanner());
+  return trainDayView({block:B,logs:logs(),week:v.week,day:v.day,records:records(),plates:plateSetup(D.profile),card:deck()?.at??0,actions:trainActions},changeBanner());
 }
 
 async function saveUpload(){

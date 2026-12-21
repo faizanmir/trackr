@@ -77,6 +77,13 @@ h2{font-family:var(--f-display);font-weight:700;font-size:28px;line-height:1.05;
 .rule{font-size:13px;color:var(--muted);margin:0}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px}
 .warm{display:flex;flex-wrap:wrap;gap:6px}
+.deck-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.deck-dots{display:flex;gap:4px}
+.deck-dots span{flex:1;height:4px;border-radius:2px;background:var(--line)}
+.deck-dots span.on{background:var(--accent)}
+.deck-nav{display:flex;gap:8px}
+.deck-nav .btn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.deck-nav .btn.ghost{flex:0 0 auto}
 .tick{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:5px 10px;font-size:13px;cursor:pointer;background:var(--surface);color:var(--ink)}
 .tick[aria-pressed="true"]{background:var(--done-bg);border-color:var(--done);color:var(--done)}
 .ex{display:flex;flex-direction:column;gap:8px}

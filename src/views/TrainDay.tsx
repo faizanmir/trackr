@@ -1,5 +1,5 @@
-// The Train tab for one day: warm-up, every exercise with its sets, extra fields, notes and the done button.
-// A rest or recovery day shows its text, notes and (for recovery) a done button.
+// The Train tab for one day, as a deck of cards shown one at a time: readiness and warm-up, then one card per exercise,
+// then notes and the done button. A rest or recovery day shows its text, notes and (for recovery) a done button.
 import type {PlateSetup} from '../model/plates';
 import type {LogKey} from '../../program.js';
 import {dstr} from '../../program.js';
@@ -9,6 +9,8 @@ import type {Logs, Session} from '../model/logs';
 import {dayProgress} from '../model/stats';
 import {DraftField} from './DraftField';
 import {Exercise} from './ExerciseCard';
+import type {Card} from '../model/cards';
+import {clampCard, dayCards} from '../model/cards';
 import {FieldForm} from './FieldForm';
 import type {Records} from '../model/records';
 
@@ -24,6 +26,8 @@ export interface TrainDayActions {
   toggleDone(): void;
   /** A typed field lost focus: redraw what depends on it. */
   commit(): void;
+  /** Open another card of the day's deck. */
+  goToCard(i: number): void;
 }
 export interface TrainDayProps {
   block: Block;
@@ -34,6 +38,8 @@ export interface TrainDayProps {
   records?: Records;
   /** The lifter's bar and plates: tapping a kg load shows the plates per side. Absent, or a plan in lb, shows none. */
   plates?: PlateSetup;
+  /** The card on screen, counted from 0 (see model/cards); ignored on rest and recovery days. */
+  card: number;
   actions: TrainDayActions;
 }
 
@@ -56,23 +62,40 @@ export function TrainDay(p: TrainDayProps) {
       </div>
     </>;
   }
-  const prog = dayProgress(block, logs, w, d);
+  const prog = dayProgress(block, logs, w, d), cards = dayCards(block, day), at = clampCard(p.card, cards.length), card = cards[at];
   return <>{head}
-    {block.readiness.length > 0 && <div className="card" id="ready">
-      <div className="eyebrow">How do you feel today?</div>
-      <FieldForm fields={block.readiness} values={s.ready || {}} inputId={id => `rd-${id}-${w}-${d}`} rateId={(id, n) => `rd-${id}-${w}-${d}-${n}`}
-        set={actions.setReady} commit={actions.commit} />
-    </div>}
-    <Warmup block={block} day={day} s={s} actions={actions} />
-    <div className="card">{day.items.map(ex => <Exercise key={ex.id} {...p} ex={ex} s={s} />)}</div>
-    <div className="card"><label className="f" htmlFor={`notes-${w}-${d}`}>Session notes
-      <DraftField multiline id={`notes-${w}-${d}`} placeholder="How it went, anything off-script…" stored={s.notes || ''} onType={actions.setNotes} onCommit={actions.commit} />
-    </label></div>
-    <div className="flex">
-      <button className={'btn ' + (s.done ? 'ok' : '')} id="sess-done" onClick={actions.toggleDone}>{s.done ? '✓ Session complete' : 'Mark session complete'}</button>
+    <div className="deck-top">
+      <span className="eyebrow" id="card-pos">{`${at + 1} / ${cards.length} · ${cardTitle(card)}`}</span>
       <span className="muted small" id="sets-count">{`${prog.done}/${prog.total} sets ticked`}</span>
     </div>
+    <div className="deck-dots" aria-hidden="true">{cards.map((_, i) => <span key={i} className={i === at ? 'on' : ''} />)}</div>
+    {card.kind === 'start' && <>
+      {block.readiness.length > 0 && <div className="card" id="ready">
+        <div className="eyebrow">How do you feel today?</div>
+        <FieldForm fields={block.readiness} values={s.ready || {}} inputId={id => `rd-${id}-${w}-${d}`} rateId={(id, n) => `rd-${id}-${w}-${d}-${n}`}
+          set={actions.setReady} commit={actions.commit} />
+      </div>}
+      <Warmup block={block} day={day} s={s} actions={actions} />
+    </>}
+    {card.kind === 'exercise' && <div className="card" key={card.ex.id}><Exercise {...p} ex={card.ex} s={s} /></div>}
+    {card.kind === 'finish' && <>
+      <div className="card"><label className="f" htmlFor={`notes-${w}-${d}`}>Session notes
+        <DraftField multiline id={`notes-${w}-${d}`} placeholder="How it went, anything off-script…" stored={s.notes || ''} onType={actions.setNotes} onCommit={actions.commit} />
+      </label></div>
+      <div className="flex">
+        <button className={'btn ' + (s.done ? 'ok' : '')} id="sess-done" onClick={actions.toggleDone}>{s.done ? '✓ Session complete' : 'Mark session complete'}</button>
+      </div>
+    </>}
+    <div className="deck-nav">
+      <button className="btn ghost" id="card-prev" disabled={at === 0} onClick={() => actions.goToCard(at - 1)}>← Back</button>
+      <button className="btn" id="card-next" disabled={at === cards.length - 1} onClick={() => actions.goToCard(at + 1)}>
+        {at + 1 < cards.length ? `Next: ${cardTitle(cards[at + 1])} →` : 'Next →'}</button>
+    </div>
   </>;
+}
+
+function cardTitle(c: Card): string {
+  return c.kind === 'exercise' ? c.ex.name : c.kind === 'start' ? 'Warm-up' : 'Finish';
 }
 
 function Warmup({block, day, s, actions}: {block: Block; day: TrainDayPlan; s: Session; actions: TrainDayActions}) {

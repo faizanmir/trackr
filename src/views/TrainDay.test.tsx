@@ -16,9 +16,13 @@ const plan = testPlan();
   {id: 'speed', label: 'Bar speed', type: 'choice', options: ['Fast', 'Slow']}, {id: 'cue', label: 'Cue', type: 'text'}];
 const block = planBlock('t', plan);
 
-function setup(week: number, day: number, sessions: Record<string, Session> = {}, b = block) {
-  const actions = {toggleWarm: vi.fn(), tickSet: vi.fn(), typeSet: vi.fn(), setExtra: vi.fn(), setReady: vi.fn(), setNotes: vi.fn(), toggleDone: vi.fn(), commit: vi.fn()};
-  return {...render(<TrainDay block={b} logs={logsOf(b, sessions, {})} week={week} day={day} actions={actions} />), actions};
+const acts = () => ({toggleWarm: vi.fn(), tickSet: vi.fn(), typeSet: vi.fn(), setExtra: vi.fn(), setReady: vi.fn(), setNotes: vi.fn(),
+  toggleDone: vi.fn(), commit: vi.fn(), goToCard: vi.fn()});
+
+// Monday's cards: 0 warm-up, 1 Bench, 2 Row, 3 Dips, 4 finish.
+function setup(week: number, day: number, sessions: Record<string, Session> = {}, b = block, card = 0) {
+  const actions = acts();
+  return {...render(<TrainDay block={b} logs={logsOf(b, sessions, {})} week={week} day={day} card={card} actions={actions} />), actions};
 }
 
 test('the heading gives week, day, date, phase, title and the week rule', () => {
@@ -55,21 +59,26 @@ test('a day with its own warm-up shows that instead of the plan\'s', () => {
   expect(screen.getAllByRole('button').filter(b => b.classList.contains('tick')).map(b => b.textContent)).toEqual(['Jog 2 min']);
 });
 
-test('each exercise shows its prescription, with numbers in bold', () => {
-  const {container} = setup(1, 0);
-  const rx = [...container.querySelectorAll('.rx')];
-  expect(rx.map(r => r.textContent)).toEqual(['3 × 5/3/10 · ramp', '1 × 8 · RPE 8', '1 × 8-10 · Bodyweight']);
+test('each exercise card shows its prescription, with numbers in bold', () => {
+  const rx = [1, 2, 3].map(card => {
+    const {container, unmount} = setup(1, 0, {}, block, card);
+    const text = [...container.querySelectorAll('.rx')].map(r => r.textContent);
+    unmount();
+    return text;
+  });
+  expect(rx).toEqual([['3 × 5/3/10 · ramp'], ['1 × 8 · RPE 8'], ['1 × 8-10 · Bodyweight']]);
+  const {container} = setup(1, 0, {}, block, 1);
   expect(container.querySelector('.row .tg strong')?.textContent).toBe('75');
 });
 
 test('typing a set field sends the trimmed value', async () => {
-  const {actions} = setup(1, 0);
+  const {actions} = setup(1, 0, {}, block, 1);
   await userEvent.type(screen.getByLabelText('Bench set 1 weight'), '80 ');
   expect(actions.typeSet).toHaveBeenLastCalledWith(expect.objectContaining({id: 'bench'}), 0, 'w', '80');
 });
 
 test('ticked sets are marked, and the check button ticks', async () => {
-  const {actions, container} = setup(1, 0, {'t~w1-mon': {sets: {bench: {'1': {w: '82.5', r: '3', done: true}}}}});
+  const {actions, container} = setup(1, 0, {'t~w1-mon': {sets: {bench: {'1': {w: '82.5', r: '3', done: true}}}}}, block, 1);
   expect([...container.querySelectorAll('.row')].slice(0, 3).map(r => r.className)).toEqual(['row', 'row done', 'row opt']);
   expect((screen.getByLabelText('Bench set 2 weight') as HTMLInputElement).value).toBe('82.5');
   await userEvent.click(document.getElementById('c-1-0-bench-0')!);
@@ -78,7 +87,7 @@ test('ticked sets are marked, and the check button ticks', async () => {
 });
 
 test('without a log for last week\'s set there is no last-week line', () => {
-  const {container} = setup(1, 0);
+  const {container} = setup(1, 0, {}, block, 1);
   expect(container.querySelector('.prev')).toBeNull();
 });
 
@@ -86,14 +95,14 @@ test('last week\'s set is shown under this week\'s, with the change', () => {
   const twoWeeks = planBlock('t', {...plan, days: {...plan.days, 'w2-mon': plan.days['w1-mon']}});
   const sessions = {'t~w1-mon': {sets: {bench: {'0': {w: '75', r: '5', rpe: '7'}}}}, 't~w2-mon': {sets: {bench: {'0': {w: '77.5'}}}}};
   const {container} = render(<TrainDay block={twoWeeks} logs={logsOf(twoWeeks, sessions, {})} week={2} day={0}
-    actions={{toggleWarm: vi.fn(), tickSet: vi.fn(), typeSet: vi.fn(), setExtra: vi.fn(), setReady: vi.fn(), setNotes: vi.fn(), toggleDone: vi.fn(), commit: vi.fn()}} />);
+    card={1} actions={acts()} />);
   const prev = container.querySelector('#pv-2-0-bench-0')!;
   expect(prev.textContent).toBe('Last week (W1): 75 × 5 @ 7 · ▲ +2.5 kg');
   expect(prev.querySelector('.up')?.textContent).toBe('▲ +2.5 kg');
 });
 
 test('extra fields show the saved value and send changes', async () => {
-  const {actions} = setup(1, 0, {'t~w1-mon': {extra: {bench: {speed: 'Slow', cue: 'chest up'}}}});
+  const {actions} = setup(1, 0, {'t~w1-mon': {extra: {bench: {speed: 'Slow', cue: 'chest up'}}}}, block, 1);
   const speed = screen.getByLabelText('Bar speed') as HTMLSelectElement;
   expect(speed.value).toBe('Slow');
   await userEvent.selectOptions(speed, 'Fast');
@@ -101,8 +110,8 @@ test('extra fields show the saved value and send changes', async () => {
   expect((screen.getByLabelText('Cue') as HTMLInputElement).value).toBe('chest up');
 });
 
-test('session notes, and the done button with the count of ticked sets', async () => {
-  const {actions} = setup(1, 0, {'t~w1-mon': {notes: 'felt good', done: true}});
+test('the finish card has the session notes and the done button', async () => {
+  const {actions} = setup(1, 0, {'t~w1-mon': {notes: 'felt good', done: true}}, block, 4);
   expect((screen.getByLabelText('Session notes') as HTMLTextAreaElement).value).toBe('felt good');
   await userEvent.type(screen.getByLabelText('Session notes'), '!');
   expect(actions.setNotes).toHaveBeenLastCalledWith('felt good!');
@@ -112,7 +121,7 @@ test('session notes, and the done button with the count of ticked sets', async (
 });
 
 test('a singles day shows its singles and no max estimate', () => {
-  const {container} = setup(2, 0, {'t~w2-mon': {sets: {'bench-single': {'0': {w: '95', r: '1', rpe: '9', done: true}}}}});
+  const {container} = setup(2, 0, {'t~w2-mon': {sets: {'bench-single': {'0': {w: '95', r: '1', rpe: '9', done: true}}}}}, block, 1);
   expect([...container.querySelectorAll('.rx')].map(r => r.textContent)).toEqual(['up to 1 singles']);
   expect(screen.queryByText(/max estimate/i)).toBeNull();
 });
@@ -120,11 +129,11 @@ test('a singles day shows its singles and no max estimate', () => {
 const ready = planBlock('t', {...plan, readiness: [{id: 'energy', label: 'Energy', type: 'scale', min: 1, max: 5},
   {id: 'hrv', label: 'HRV', type: 'number', unit: 'ms'}, {id: 'note', label: 'Anything off?', type: 'text'}]});
 
-test('a plan with readiness asks it at the top of each training day, with stored answers filled in', () => {
+test('a plan with readiness asks it first, on the start card of each training day, with stored answers filled in', () => {
   const {container} = setup(1, 0, {'t~w1-mon': {ready: {energy: 4, hrv: '62'}}}, ready);
   const card = container.querySelector('#ready')!;
   expect(card.textContent).toContain('How do you feel today?');
-  expect(container.firstElementChild?.nextElementSibling?.id).toBe('ready');
+  expect(container.querySelector('.card')?.id).toBe('ready');
   expect(screen.getByRole('button', {name: '4'}).getAttribute('aria-pressed')).toBe('true');
   expect((screen.getByLabelText('HRV (ms)') as HTMLInputElement).value).toBe('62');
   expect((screen.getByLabelText('Anything off?') as HTMLTextAreaElement).value).toBe('');
@@ -151,8 +160,7 @@ test('no readiness card on rest and recovery days, or when the plan asks none', 
 test('a ticked set that beat every earlier set at its reps is marked as a new best; others are not', () => {
   const sessions = {'t~w1-mon': {sets: {bench: {'0': {w: '75', r: '5', done: true}, '1': {w: '70', r: '5', done: true}, '2': {w: '90', r: '3'}}}}};
   const records = recordsFor([{block, logs: logsOf(block, sessions, {})}], ['Bench']);
-  const actions = {toggleWarm: vi.fn(), tickSet: vi.fn(), typeSet: vi.fn(), setExtra: vi.fn(), setReady: vi.fn(), setNotes: vi.fn(), toggleDone: vi.fn(), commit: vi.fn()};
-  const {container} = render(<TrainDay block={block} logs={logsOf(block, sessions, {})} week={1} day={0} records={records} actions={actions} />);
+  const {container} = render(<TrainDay block={block} logs={logsOf(block, sessions, {})} week={1} day={0} records={records} card={1} actions={acts()} />);
   expect(container.querySelector('#nb-1-0-bench-0')?.textContent).toBe('★ New best × 5: 75 kg');
   expect(container.querySelector('#nb-1-0-bench-1')).toBeNull();
   expect(container.querySelector('#nb-1-0-bench-2')).toBeNull();
@@ -160,8 +168,7 @@ test('a ticked set that beat every earlier set at its reps is marked as a new be
 
 const std = {bar: 20, plates: [25, 20, 15, 10, 5, 2.5, 1.25].map(weight => ({weight, pairs: 10}))};
 function platesSetup(sessions: Record<string, Session> = {}, b = block, plates = std) {
-  const actions = {toggleWarm: vi.fn(), tickSet: vi.fn(), typeSet: vi.fn(), setExtra: vi.fn(), setReady: vi.fn(), setNotes: vi.fn(), toggleDone: vi.fn(), commit: vi.fn()};
-  return render(<TrainDay block={b} logs={logsOf(b, sessions, {})} week={1} day={0} plates={plates} actions={actions} />);
+  return render(<TrainDay block={b} logs={logsOf(b, sessions, {})} week={1} day={0} plates={plates} card={1} actions={acts()} />);
 }
 
 test("tapping a set's target shows the plates per side for the planned load, and tapping again hides them", async () => {
@@ -190,6 +197,32 @@ test('text loads, plans in lb, and no plate setup offer no plates', () => {
   const r2 = platesSetup({}, lb);
   expect(r2.container.querySelector('button.tg')).toBeNull();
   r2.unmount();
-  setup(1, 0);
+  setup(1, 0, {}, block, 1);
   expect(document.querySelector('button.tg')).toBeNull();
+});
+
+test('the deck shows one card at a time, with its place, its title, the sets ticked and a dot per card', () => {
+  const {container} = setup(1, 0, {'t~w1-mon': {sets: {bench: {'0': {done: true}}}}}, block, 2);
+  expect(screen.getByText('3 / 5 · Row')).toBeTruthy();
+  expect(screen.getByText('1/4 sets ticked')).toBeTruthy();
+  expect([...container.querySelectorAll('.deck-dots span')].map(d => d.className)).toEqual(['', '', 'on', '', '']);
+  expect([...container.querySelectorAll('.exn')].map(e => e.textContent)).toEqual(['Row']);
+  expect(container.querySelector('#ready, .warm, #sess-done')).toBeNull();
+});
+
+test('Back and Next open the cards either side; Back is off on the first card, Next on the last', async () => {
+  const first = setup(1, 0);
+  expect((screen.getByRole('button', {name: '← Back'}) as HTMLButtonElement).disabled).toBe(true);
+  await userEvent.click(screen.getByRole('button', {name: 'Next: Bench →'}));
+  expect(first.actions.goToCard).toHaveBeenCalledWith(1);
+  first.unmount();
+  const last = setup(1, 0, {}, block, 4);
+  expect((screen.getByRole('button', {name: 'Next →'}) as HTMLButtonElement).disabled).toBe(true);
+  await userEvent.click(screen.getByRole('button', {name: '← Back'}));
+  expect(last.actions.goToCard).toHaveBeenCalledWith(3);
+});
+
+test('a card number outside the deck shows the nearest card', () => {
+  setup(1, 0, {}, block, 9);
+  expect(screen.getByText('5 / 5 · Finish')).toBeTruthy();
 });
