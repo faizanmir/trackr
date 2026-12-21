@@ -1,6 +1,5 @@
 // One exercise of a training day: its prescription, every set with target, inputs and tick, the plates per side,
 // last week's line, a new best, and the exercise's extra fields.
-import {useState} from 'react';
 import type {PlateSetup} from '../model/plates';
 import {platesFor} from '../model/plates';
 import {DEFAULT_FIELDS} from '../../program.js';
@@ -23,7 +22,6 @@ function Segs({segs}: {segs: Seg[]}) {
 }
 
 export function Exercise({block, logs, week: w, day: d, records, plates, actions, ex, s}: TrainDayProps & {ex: BlockItem; s: Session}) {
-  const [shown, setShown] = useState<number | null>(null);
   const custom = ex.fields.join() !== DEFAULT_FIELDS.join();
   const label = (f: keyof typeof COL) => ({load: block.units, reps: 'Reps', rpe: 'RPE', time: 'Time', distance: block.distanceUnit})[f];
   return <div className={'ex' + (ex.track ? ' main' : '')}>
@@ -39,9 +37,7 @@ export function Exercise({block, logs, week: w, day: d, records, plates, actions
           <span className="sn">{ex.singles ? 'S' + (si + 1) : si + 1}</span>
           {(() => {
             const title = plainText(target) + (st.rpe ? ' @ RPE ' + st.rpe : ''), inner = <><Segs segs={target} />{st.rpe ? <> <span className="muted">@{st.rpe}</span></> : null}</>;
-            return loadFor(a, st) == null || !plates || block.units !== 'kg' ? <span className="tg" title={title}>{inner}</span>
-              : <button className="tg" id={'pl-btn-' + idp} title={title} aria-expanded={shown === si} aria-label={`${title}: show plates`}
-                onClick={() => setShown(shown === si ? null : si)}>{inner}</button>;
+            return <span className="tg" title={title}>{inner}</span>;
           })()}
           {ex.fields.map(f => {
             const spec = setInputSpec(block, ex, st, f, si);
@@ -51,7 +47,7 @@ export function Exercise({block, logs, week: w, day: d, records, plates, actions
           <button className="chk" id={'c-' + idp} aria-pressed={!!a.done} aria-label={`Set ${si + 1} done`} onClick={() => actions.tickSet(ex, si)}>✓</button>
           {prev && <Prev block={block} ex={ex} w={w} prev={prev} cur={a} id={'pv-' + idp} />}
           {best && <span className="prev best" id={'nb-' + idp}>★ New best × {best.reps}: <b>{fmt(best.load)} {best.units}</b></span>}
-          {shown === si && plates && loadFor(a, st) != null && <PlatesLine load={loadFor(a, st)!} setup={plates} id={'pl-' + idp} />}
+          {plates && block.units === 'kg' && loadFor(a, st) != null && <PlatesLine load={loadFor(a, st)!} setup={plates} id={'pl-' + idp} />}
         </div>;
       })}
     </div>

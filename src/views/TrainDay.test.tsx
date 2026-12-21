@@ -167,38 +167,36 @@ test('a ticked set that beat every earlier set at its reps is marked as a new be
 });
 
 const std = {bar: 20, plates: [25, 20, 15, 10, 5, 2.5, 1.25].map(weight => ({weight, pairs: 10}))};
-function platesSetup(sessions: Record<string, Session> = {}, b = block, plates = std) {
-  return render(<TrainDay block={b} logs={logsOf(b, sessions, {})} week={1} day={0} plates={plates} card={1} actions={acts()} />);
+function platesSetup(sessions: Record<string, Session> = {}, b = block, plates: typeof std | null = std, card = 1) {
+  return render(<TrainDay block={b} logs={logsOf(b, sessions, {})} week={1} day={0} plates={plates ?? undefined} card={card} actions={acts()} />);
 }
+const platesShown = (c: Element) => [...c.querySelectorAll('.plates')].map(p => [p.id, p.textContent]);
 
-test("tapping a set's target shows the plates per side for the planned load, and tapping again hides them", async () => {
+test('every set with a load in kg shows the plates per side for it, with no tap', () => {
   const {container} = platesSetup();
-  const btn = screen.getByRole('button', {name: '75 × 5: show plates'});
-  expect(container.querySelector('#pl-1-0-bench-0')).toBeNull();
-  await userEvent.click(btn);
-  expect(container.querySelector('#pl-1-0-bench-0')?.textContent).toBe('75 kg: 25 + 2.5 per side on a 20 kg bar');
-  expect(btn.getAttribute('aria-expanded')).toBe('true');
-  await userEvent.click(btn);
-  expect(container.querySelector('#pl-1-0-bench-0')).toBeNull();
+  expect(platesShown(container)).toEqual([
+    ['pl-1-0-bench-0', '75 kg: 25 + 2.5 per side on a 20 kg bar'],
+    ['pl-1-0-bench-1', '82.5 kg: 25 + 5 + 1.25 per side on a 20 kg bar'],
+    ['pl-1-0-bench-2', '50 kg: 15 per side on a 20 kg bar'],
+  ]);
+  expect(container.querySelector('button.tg')).toBeNull();
 });
 
-test('a typed load wins over the planned one; a load the plates cannot reach says how short it is', async () => {
+test('a typed load wins over the planned one; a load the plates cannot reach says how short it is', () => {
   const {container} = platesSetup({'t~w1-mon': {sets: {bench: {'1': {w: '81'}}}}});
-  await userEvent.click(screen.getByRole('button', {name: '82.5 × 3: show plates'}));
   expect(container.querySelector('#pl-1-0-bench-1')?.textContent).toBe('80 kg: 25 + 5 per side on a 20 kg bar · 1 kg short of 81: your plates go no closer');
 });
 
-test('text loads, plans in lb, and no plate setup offer no plates', () => {
-  const {container, unmount} = platesSetup();
-  expect(container.querySelector('#pl-btn-1-0-row-0')).toBeNull();
-  expect(container.querySelector('#pl-btn-1-0-dips-0')).toBeNull();
-  unmount();
-  const lb = planBlock('t', {...plan, units: 'lb'});
-  const r2 = platesSetup({}, lb);
-  expect(r2.container.querySelector('button.tg')).toBeNull();
-  r2.unmount();
-  setup(1, 0, {}, block, 1);
-  expect(document.querySelector('button.tg')).toBeNull();
+test('text loads, plans in lb, and no plate setup show no plates', () => {
+  for (const card of [2, 3]) {
+    const {container, unmount} = platesSetup({}, block, std, card);
+    expect(platesShown(container)).toEqual([]);
+    unmount();
+  }
+  const lb = platesSetup({}, planBlock('t', {...plan, units: 'lb'}));
+  expect(platesShown(lb.container)).toEqual([]);
+  lb.unmount();
+  expect(platesShown(platesSetup({}, block, null).container)).toEqual([]);
 });
 
 test('the deck shows one card at a time, with its place, its title, the sets ticked and a dot per card', () => {

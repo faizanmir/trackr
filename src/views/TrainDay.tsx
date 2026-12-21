@@ -38,7 +38,7 @@ export interface TrainDayProps {
   day: number;
   /** Records for the plan's record tracks: a ticked set that was a new best says so. */
   records?: Records;
-  /** The lifter's bar and plates: tapping a kg load shows the plates per side. Absent, or a plan in lb, shows none. */
+  /** The lifter's bar and plates: every set with a kg load shows the plates per side. Absent, or a plan in lb, shows none. */
   plates?: PlateSetup;
   /** The card on screen, counted from 0 (see model/cards); ignored on rest and recovery days. */
   card: number;
