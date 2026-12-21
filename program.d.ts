@@ -170,3 +170,8 @@ export type PlanOp =
 export const PLAN_OPS: PlanOp['op'][];
 /** The plan with the ops applied in order, or one error naming the first op that couldn't apply. Never changes plan. */
 export function applyPlanOps(plan: unknown, ops: unknown): { plan: Plan; errors?: undefined } | { plan?: undefined; errors: string[] };
+
+/** The ids of the exercises with logs, per day key, from one block's sessions keyed by day ("w1-mon"). */
+export function loggedExercises(logs: Record<string, unknown>): Record<string, string[]>;
+/** One problem per logged exercise the plan no longer has in its day; empty when every one is kept. */
+export function loggedIdErrors(plan: unknown, logs: Record<string, unknown>): string[];

@@ -420,6 +420,28 @@ function setPlanField(p,field,value){
   if(value===undefined)return 'value is required (null removes the field)';
   p[field]=value;return null}
 
+// ---------- Logged exercises ----------
+// Logs are keyed by day and exercise id, so a plan change must not take a logged exercise out of its day: renamed,
+// removed, or with its day replaced or removed, its logs would no longer show. logs: one block's session documents by
+// day key, e.g. {"w1-mon": {sets: {bench: {"0": {w: "100", done: true}}}, extra: {bench: {speed: "Fast"}}}}.
+// An entry counts as logged when it holds any value other than empty text, null or false (an unticked, empty set).
+const holdsValue=v=>v!==''&&v!=null&&v!==false&&(!isObj(v)||Object.values(v).some(holdsValue));
+export function loggedExercises(logs){
+  const out={};
+  for(const [day,s] of Object.entries(logs||{})){if(!isObj(s)||!DAYKEY.test(day))continue;
+    const ids=new Set();
+    for(const part of [s.sets,s.extra])if(isObj(part))for(const [id,v] of Object.entries(part))if(holdsValue(v))ids.add(id);
+    if(ids.size)out[day]=[...ids].sort()}
+  return out}
+// One problem per logged exercise the plan no longer has in that day; empty when every one is kept.
+export function loggedIdErrors(plan,logs){
+  const e=[],days=isObj(plan)&&isObj(plan.days)?plan.days:{};
+  for(const [day,ids] of Object.entries(loggedExercises(logs)).sort(([a],[b])=>a<b?-1:1)){
+    const d=days[day],items=isObj(d)&&d.type==='train'&&Array.isArray(d.items)?d.items:[];
+    for(const id of ids)if(!items.some(it=>isObj(it)&&it.id===id))
+      e.push(`${day}: exercise "${id}" has logs; keep an exercise with that id in that day (change its name, sets or loads instead)`)}
+  return e}
+
 // Every valid program's dates, in date order. Input: {programId: programDoc}.
 export function blockSpans(programs){
   const list=[];
