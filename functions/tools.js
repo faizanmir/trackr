@@ -1,7 +1,7 @@
 // MCP tools over one user's tracker data. data is the interface in firestore.js (or a fake in tests).
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {z} from 'zod';
-import {blockSpans, validateProgram, strictPlanErrors, isoDate, overlapErrors, PLAN_TEMPLATE, profileErrors, applyPlanOps, SET_FIELDS} from './program.js';
+import {blockSpans, validateProgram, strictPlanErrors, isoDate, overlapErrors, PLAN_TEMPLATE, profileErrors, applyPlanOps, SET_FIELDS, loggedIdErrors} from './program.js';
 
 const text = value => ({content: [{type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2)}]});
 const failure = message => ({isError: true, content: [{type: 'text', text: message}]});
@@ -43,6 +43,7 @@ A plan without views shows no charts, no comparisons and no records.
 Day keys are w{week}-{mon|tue|wed|thu|fri|sat|sun}. Days not listed are rest days.
 Exercise ids are lowercase letters, digits and dashes, unique within a day.
 Logged sets are matched to exercises by id: when editing a block that already has logs, keep the ids of exercises that were logged.
+A save, edit or restore that takes a logged exercise out of its day (new id, removed, or its day replaced or removed) is refused.
 To change a saved block, use edit_program with named ops and the revision from get_program; save_program is for new blocks
 and whole rewrites.
 Blocks may not overlap in dates.
@@ -161,7 +162,8 @@ export function createMcpServer({uid, data, now, templates = []}) {
     const programs = await data.programs(uid);
     const problems = validateProgram(id, doc).concat(validateProgram(id, doc).length ? [] : overlapErrors(id, doc, blockSpans(programs)));
     if (problems.length) return failure('Not saved. Problems:\n' + problems.join('\n'));
-    const r = await data.saveProgram(uid, id, doc, now());
+    const r = await data.saveProgram(uid, id, doc, now(), logs => loggedIdErrors(doc, logs));
+    if (r.errors) return failure('Not saved. Problems:\n' + r.errors.join('\n'));
     return text({saved: id, replaced: r.replaced, previousVersion: r.versionId,
       note: r.replaced ? 'The previous version is kept; restore_program_version can bring it back.' : 'New block saved. It appears in the app\'s block picker.'});
   });
@@ -207,14 +209,15 @@ export function createMcpServer({uid, data, now, templates = []}) {
   }, async ({id, revision, ops, reason, dry_run}) => {
     let before = null;
     // Applies the ops to the stored plan and checks the result as save_program does; lastChange is written here, as there.
-    const edit = program => {
+    const edit = (program, logs) => {
       before = program;
       const r = applyPlanOps(program, ops);
       if (r.errors) return r;
       const doc = r.plan;
       delete doc.lastChange;
       if (reason) doc.lastChange = {at: new Date(now()).toISOString(), reason};
-      const outdated = strictPlanErrors(doc), problems = outdated.length ? outdated : validateProgram(id, doc);
+      const outdated = strictPlanErrors(doc), invalid = outdated.length ? outdated : validateProgram(id, doc);
+      const problems = invalid.length ? invalid : loggedIdErrors(doc, logs);
       return problems.length ? {errors: problems.map(m => 'after the edit: ' + m)} : {program: doc};
     };
     const missing = () => failure(`No program with id "${id}". Call list_blocks to see the ids.`);
@@ -224,7 +227,7 @@ export function createMcpServer({uid, data, now, templates = []}) {
       const cur = await data.program(uid, id);
       if (!cur) return missing();
       if (cur.revision !== revision) return stale(cur.revision);
-      const r = edit(cur.program);
+      const r = edit(cur.program, logsOf(id, await data.sessions(uid)));
       if (r.errors) return failure('Would not save. Problems:\n' + r.errors.join('\n'));
       return text({dry_run: true, saved: false, changes: planChanges(before, r.program)});
     }
@@ -270,7 +273,8 @@ export function createMcpServer({uid, data, now, templates = []}) {
     const programs = await data.programs(uid);
     const problems = validateProgram(v.programId, v.program).concat(overlapErrors(v.programId, v.program, blockSpans(programs)));
     if (problems.length) return failure('Not restored. Problems:\n' + problems.join('\n'));
-    const r = await data.saveProgram(uid, v.programId, v.program, now());
+    const r = await data.saveProgram(uid, v.programId, v.program, now(), logs => loggedIdErrors(v.program, logs));
+    if (r.errors) return failure('Not restored. Problems:\n' + r.errors.join('\n'));
     return text({restored: v.programId, fromVersion: version_id, previousVersion: r.versionId});
   });
 

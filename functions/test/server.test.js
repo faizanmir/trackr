@@ -33,10 +33,15 @@ const history = {};
 // Each write gives a program a new revision; a program put in programStore directly has revision r0.
 const revisions = {};
 let programWrites = 0;
+// One block's session logs by day key, as firestore.js reads them in a write's transaction.
+const fakeLogs = async id => Object.fromEntries(Object.entries(await fakeData.sessions())
+  .filter(([k]) => k.startsWith(id + '~')).map(([k, v]) => [k.slice(id.length + 1), structuredClone(v)]));
 const fakeData = {
   programs: async () => structuredClone(programStore),
   program: async (uid, id) => programStore[id] ? {program: structuredClone(programStore[id]), revision: revisions[id] ?? 'r0'} : null,
-  async saveProgram(uid, id, program, savedAt) {
+  async saveProgram(uid, id, program, savedAt, check = () => []) {
+    const errors = check(await fakeLogs(id));
+    if (errors.length) return {errors, versionId: null, replaced: false};
     let versionId = null;
     if (programStore[id]) { versionId = `${id}~${savedAt}`; history[versionId] = {programId: id, savedAt, program: structuredClone(programStore[id])}; }
     const replaced = !!programStore[id];
@@ -49,7 +54,7 @@ const fakeData = {
     if (!programStore[id]) return {status: 'missing'};
     const current = revisions[id] ?? 'r0';
     if (current !== revision) return {status: 'stale', revision: current};
-    const r = edit(structuredClone(programStore[id]));
+    const r = edit(structuredClone(programStore[id]), await fakeLogs(id));
     if (r.errors) return {status: 'refused', errors: r.errors};
     const versionId = `${id}~${savedAt}`;
     history[versionId] = {programId: id, savedAt, program: structuredClone(programStore[id])};
@@ -420,6 +425,50 @@ test('edit_program refuses an op that cannot apply, or a result the plan checks 
   assert.equal((await call(client, 'edit_program', {id: 'editable', revision, ops: [{op: 'rename'}]})).isError, true, 'an unknown op is refused by the schema');
   delete programStore.editable;
   await client.close();
+});
+
+test('edits that take a logged exercise out of its day are refused, naming it; unlogged ones may go', async () => {
+  const client = await connected();
+  const revision = await savedForEdit(client, 'editable');
+  copiedSessions = {'editable~w1-mon': {sets: {bench: {0: {w: '100', r: '3', done: true}}}}};
+  try {
+    for (const op of [
+      {op: 'remove_exercise', day: 'w1-mon', exercise: 'bench'},
+      {op: 'set_day', day: 'w1-mon', value: {type: 'train', items: [{id: 'bench-press', name: 'Bench Press', sets: [{load: 100, reps: 3}]}]}},
+      {op: 'remove_day', day: 'w1-mon'},
+    ]) {
+      for (const dry_run of [false, true]) {
+        const r = await call(client, 'edit_program', {id: 'editable', revision, ops: [op], dry_run});
+        assert.equal(r.isError, true, op.op);
+        assert.match(r.body, /after the edit: w1-mon: exercise "bench" has logs/, op.op);
+      }
+    }
+    assert.equal(programStore.editable.days['w1-mon'].items[0].id, 'bench');
+    const ok = await call(client, 'edit_program', {id: 'editable', revision, ops: [{op: 'remove_exercise', day: 'w1-mon', exercise: 'row'},
+      {op: 'update_exercise', day: 'w1-mon', exercise: 'bench', fields: {name: 'Paused bench'}}]});
+    assert.equal(ok.isError, false, ok.body);
+  } finally { copiedSessions = {}; delete programStore.editable; await client.close(); }
+});
+
+test('save_program and restore_program_version refuse a plan without a logged exercise, and save nothing', async () => {
+  const client = await connected();
+  await savedForEdit(client, 'editable');
+  const old = structuredClone(programStore.editable);
+  const renamed = structuredClone(old);
+  renamed.days['w1-mon'].items[0].id = 'bench-press';
+  await call(client, 'save_program', {id: 'editable', program: renamed});
+  const {versionId} = JSON.parse((await call(client, 'list_program_versions', {id: 'editable'})).body)[0];
+  await call(client, 'save_program', {id: 'editable', program: old});
+  copiedSessions = {'editable~w1-mon': {sets: {bench: {1: {w: '90'}}}}};
+  try {
+    const saved = await call(client, 'save_program', {id: 'editable', program: renamed});
+    assert.equal(saved.isError, true);
+    assert.match(saved.body, /^Not saved\. Problems:\nw1-mon: exercise "bench" has logs/);
+    const restored = await call(client, 'restore_program_version', {version_id: versionId});
+    assert.equal(restored.isError, true);
+    assert.match(restored.body, /^Not restored\. Problems:\nw1-mon: exercise "bench" has logs/);
+    assert.equal(programStore.editable.days['w1-mon'].items[0].id, 'bench');
+  } finally { copiedSessions = {}; delete programStore.editable; await client.close(); }
 });
 
 test('save_program records a reason as lastChange; a save without one clears it, and a lastChange in the document is ignored', async () => {

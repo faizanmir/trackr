@@ -1,4 +1,4 @@
-import {FieldValue} from 'firebase-admin/firestore';
+import {FieldPath, FieldValue} from 'firebase-admin/firestore';
 
 // Firestore adapters. OAuth state lives in top-level mcp_* collections, which firestore.rules closes to every client;
 // only this function (Admin SDK) can read them. Tracker data is read from users/{uid}, the same documents the app uses.
@@ -50,16 +50,16 @@ export function trackerData(db) {
       const s = await user(uid).collection('programs').doc(id).get();
       return s.exists ? {program: clean(s.data()), revision: revisionOf(s)} : null;
     },
-    // Changes a stored program in one transaction: edit(program) returns {program} or {errors}. Nothing is written when
-    // the program is missing, its revision is no longer the one given, or edit refuses. The old version goes to
-    // program_history, as with saveProgram.
+    // Changes a stored program in one transaction: edit(program, logs) returns {program} or {errors}; logs are the
+    // block's sessions by day key, read in the same transaction. Nothing is written when the program is missing, its
+    // revision is no longer the one given, or edit refuses. The old version goes to program_history, as with saveProgram.
     editProgram(uid, id, revision, edit, savedAt) {
       const ref = user(uid).collection('programs').doc(id);
       return db.runTransaction(async tx => {
         const cur = await tx.get(ref);
         if (!cur.exists) return {status: 'missing'};
         if (revisionOf(cur) !== revision) return {status: 'stale', revision: revisionOf(cur)};
-        const r = edit(clean(cur.data()));
+        const r = edit(clean(cur.data()), await blockLogs(tx, uid, id));
         if (r.errors) return {status: 'refused', errors: r.errors};
         const versionId = archive(tx, uid, id, cur.data(), savedAt);
         tx.set(ref, {...r.program, updatedAt: FieldValue.serverTimestamp()});
@@ -67,10 +67,14 @@ export function trackerData(db) {
       });
     },
     // Writes a program; the version it replaces is first copied to program_history, in the same transaction.
-    saveProgram(uid, id, program, savedAt) {
+    // check(logs) is given the block's sessions by day key, read in that transaction; any problem it returns stops the
+    // write and comes back as errors.
+    saveProgram(uid, id, program, savedAt, check = () => []) {
       const ref = user(uid).collection('programs').doc(id);
       return db.runTransaction(async tx => {
         const cur = await tx.get(ref);
+        const errors = check(await blockLogs(tx, uid, id));
+        if (errors.length) return {errors, versionId: null, replaced: false};
         const versionId = cur.exists ? archive(tx, uid, id, cur.data(), savedAt) : null;
         tx.set(ref, {...program, updatedAt: FieldValue.serverTimestamp()});
         return {versionId, replaced: cur.exists};
@@ -96,6 +100,12 @@ export function trackerData(db) {
       return s.exists ? {programId: s.get('programId'), program: s.get('program')} : null;
     },
   };
+  // One block's session documents ("{id}~w1-mon") by day key, read in a transaction.
+  async function blockLogs(tx, uid, id) {
+    const sessions = user(uid).collection('sessions');
+    const q = await tx.get(sessions.where(FieldPath.documentId(), '>=', id + '~').where(FieldPath.documentId(), '<', id + '~\uf8ff'));
+    return Object.fromEntries(q.docs.map(d => [d.id.slice(id.length + 1), clean(d.data())]));
+  }
   function archive(tx, uid, id, program, savedAt) {
     const versionId = `${id}~${savedAt}`;
     tx.set(user(uid).collection('program_history').doc(versionId), {programId: id, savedAt, program: clean(program)});
