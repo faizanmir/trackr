@@ -1,7 +1,7 @@
 // MCP tools over one user's tracker data. data is the interface in firestore.js (or a fake in tests).
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {z} from 'zod';
-import {blockSpans, validateProgram, strictPlanErrors, isoDate, overlapErrors, PLAN_TEMPLATE, profileErrors} from './program.js';
+import {blockSpans, validateProgram, strictPlanErrors, isoDate, overlapErrors, PLAN_TEMPLATE, profileErrors, applyPlanOps, SET_FIELDS} from './program.js';
 
 const text = value => ({content: [{type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2)}]});
 const failure = message => ({isError: true, content: [{type: 'text', text: message}]});
@@ -43,6 +43,8 @@ A plan without views shows no charts, no comparisons and no records.
 Day keys are w{week}-{mon|tue|wed|thu|fri|sat|sun}. Days not listed are rest days.
 Exercise ids are lowercase letters, digits and dashes, unique within a day.
 Logged sets are matched to exercises by id: when editing a block that already has logs, keep the ids of exercises that were logged.
+To change a saved block, use edit_program with named ops and the revision from get_program; save_program is for new blocks
+and whole rewrites.
 Blocks may not overlap in dates.
 lastChange: {at, reason} is set by save_program from its reason argument; a lastChange inside the document is ignored.
 No longer accepted: version 1 programs, refs, rounding, rpeTable, estimate, and weekMeta ph, n, deload and test.
@@ -164,6 +166,78 @@ export function createMcpServer({uid, data, now, templates = []}) {
       note: r.replaced ? 'The previous version is kept; restore_program_version can bring it back.' : 'New block saved. It appears in the app\'s block picker.'});
   });
 
+  const setValues = z.object(Object.fromEntries([...SET_FIELDS.map(f => [f, z.union([z.number(), z.string()]).nullable().optional()]),
+    ['rest', z.number().int().nullable().optional()], ['opt', z.boolean().nullable().optional()]]));
+  const place = {after: z.string().optional().describe('Exercise id to place it after'), before: z.string().optional().describe('Exercise id to place it before')};
+  const day = z.string().describe('Day key, e.g. w5-mon');
+  const exercise = z.string().describe('Exercise id in that day');
+  const PlanOp = z.discriminatedUnion('op', [
+    z.object({op: z.literal('update_set'), day, exercise, set: z.number().int().describe('Set number from 1'),
+      fields: setValues.describe('Fields to change; null removes one')}),
+    z.object({op: z.literal('add_set'), day, exercise, values: setValues.describe('The new set'),
+      at: z.number().int().optional().describe('Set number it becomes; default: after the last')}),
+    z.object({op: z.literal('remove_set'), day, exercise, set: z.number().int().describe('Set number from 1')}),
+    z.object({op: z.literal('update_exercise'), day, exercise,
+      fields: z.record(z.string(), z.any()).describe('Any of name, note, rpe, rest, track, fields, extra, singles; null removes one. Never id or sets.')}),
+    z.object({op: z.literal('add_exercise'), day, exercise: z.record(z.string(), z.any()).describe('The whole exercise, with id, name and sets'), ...place}),
+    z.object({op: z.literal('remove_exercise'), day, exercise}),
+    z.object({op: z.literal('move_exercise'), day, exercise, ...place}),
+    z.object({op: z.literal('set_day'), day, value: z.record(z.string(), z.any()).describe('The whole day')}),
+    z.object({op: z.literal('remove_day'), day}),
+    z.object({op: z.literal('set_plan_field'), field: z.string().describe('name, sections, warmup, checkin, readiness, views or weekMeta.<week>'),
+      value: z.any().describe('New value; null removes the field')}),
+  ]);
+
+  server.registerTool('edit_program', {
+    title: 'Edit a program',
+    description: 'Changes a saved block with named ops, so only what changes is sent: e.g. one set\'s load, an exercise added or moved, '
+      + 'a day replaced. Days are keyed like w5-mon, exercises named by id, sets numbered from 1. The ops apply in order, and the '
+      + 'result is checked like save_program; nothing is saved if any op or check fails. Give the revision from get_program: '
+      + 'if the block changed since, nothing is saved. dry_run shows the changed days and fields without saving. '
+      + 'The replaced version is kept in history. When changing a running block, give a reason.',
+    inputSchema: {
+      id: z.string().describe('Program id from list_blocks'),
+      revision: z.string().describe('revision from get_program'),
+      ops: z.array(PlanOp).min(1).max(200).describe('Edits, applied in order'),
+      reason: z.string().trim().min(1).max(300).optional()
+        .describe('Why the plan changed, in one line tied to what was logged. The app shows it to the lifter.'),
+      dry_run: z.boolean().optional().describe('Check the edit and show the changes without saving'),
+    },
+    annotations: {destructiveHint: true},
+  }, async ({id, revision, ops, reason, dry_run}) => {
+    let before = null;
+    // Applies the ops to the stored plan and checks the result as save_program does; lastChange is written here, as there.
+    const edit = program => {
+      before = program;
+      const r = applyPlanOps(program, ops);
+      if (r.errors) return r;
+      const doc = r.plan;
+      delete doc.lastChange;
+      if (reason) doc.lastChange = {at: new Date(now()).toISOString(), reason};
+      const outdated = strictPlanErrors(doc), problems = outdated.length ? outdated : validateProgram(id, doc);
+      return problems.length ? {errors: problems.map(m => 'after the edit: ' + m)} : {program: doc};
+    };
+    const missing = () => failure(`No program with id "${id}". Call list_blocks to see the ids.`);
+    const stale = current => failure(`Not saved: the block changed since revision ${revision} was read (now ${current}). `
+      + 'Call get_program again and redo the edit on what is there now.');
+    if (dry_run) {
+      const cur = await data.program(uid, id);
+      if (!cur) return missing();
+      if (cur.revision !== revision) return stale(cur.revision);
+      const r = edit(cur.program);
+      if (r.errors) return failure('Would not save. Problems:\n' + r.errors.join('\n'));
+      return text({dry_run: true, saved: false, changes: planChanges(before, r.program)});
+    }
+    const r = await data.editProgram(uid, id, revision, edit, now());
+    if (r.status === 'missing') return missing();
+    if (r.status === 'stale') return stale(r.revision);
+    if (r.status === 'refused') return failure('Not saved. Problems:\n' + r.errors.join('\n'));
+    const after = await data.program(uid, id);
+    return text({saved: id, revision: after?.revision ?? null, previousVersion: r.versionId,
+      changed: planChanges(before, r.program).map(c => c.day ?? c.field),
+      note: 'The previous version is kept; restore_program_version can bring it back.'});
+  });
+
   server.registerTool('delete_program', {
     title: 'Delete a program',
     description: 'Deletes a program. Its logs stay in the tracker and the program is kept in version history.',
@@ -225,6 +299,23 @@ export function createMcpServer({uid, data, now, templates = []}) {
   return server;
 }
 
+// What an edit changed: each day and top-level field whose value differs, with both values (null when absent).
+// lastChange is left out: the tool sets it from the reason.
+export function planChanges(before, after) {
+  const differ = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+  const keys = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])];
+  const out = [];
+  for (const field of keys(before, after)) {
+    if (field === 'days' || field === 'lastChange' || !differ(before[field], after[field])) continue;
+    out.push({field, before: before[field] ?? null, after: after[field] ?? null});
+  }
+  for (const day of keys(before.days, after.days).sort()) {
+    const a = before.days?.[day], b = after.days?.[day];
+    if (differ(a, b)) out.push({day, before: a ?? null, after: b ?? null});
+  }
+  return out;
+}
+
 // The review_week prompt: the steps for Claude to compare a week with the plan and propose the next one.
 export function reviewWeekText(today, blockId, week) {
   return [
@@ -238,7 +329,8 @@ export function reviewWeekText(today, blockId, week) {
       + 'and name the conservative rule you use instead.',
     '4. Propose changes to the next week only: final loads, reps and sets per exercise, each with one line of reason tied to a logged number. '
       + 'Keep exercise ids unchanged and leave past weeks as they are. Give final numbers: no percentages, no estimated maxes.',
-    '5. Wait for my answer. Only when I agree, call save_program with the whole updated plan and a one-line reason.',
+    '5. Wait for my answer. Only when I agree, call edit_program with the ops for those changes, the revision from get_program '
+      + 'and a one-line reason. Do not resend the whole plan.',
   ].join('\n');
 }
 

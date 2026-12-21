@@ -44,6 +44,19 @@ const fakeData = {
     revisions[id] = 'r' + ++programWrites;
     return {versionId, replaced};
   },
+  // Mirrors firestore.js editProgram: nothing is written unless the program exists, the revision matches and edit accepts.
+  async editProgram(uid, id, revision, edit, savedAt) {
+    if (!programStore[id]) return {status: 'missing'};
+    const current = revisions[id] ?? 'r0';
+    if (current !== revision) return {status: 'stale', revision: current};
+    const r = edit(structuredClone(programStore[id]));
+    if (r.errors) return {status: 'refused', errors: r.errors};
+    const versionId = `${id}~${savedAt}`;
+    history[versionId] = {programId: id, savedAt, program: structuredClone(programStore[id])};
+    programStore[id] = structuredClone(r.program);
+    revisions[id] = 'r' + ++programWrites;
+    return {status: 'saved', versionId, program: r.program};
+  },
   async deleteProgram(uid, id, savedAt) {
     if (!programStore[id]) return {versionId: null, existed: false};
     const versionId = `${id}~${savedAt}`; history[versionId] = {programId: id, savedAt, program: programStore[id]}; delete programStore[id];
@@ -202,7 +215,7 @@ test('tools: list_blocks, get_program, get_logs', async () => {
   const tools = (await client.listTools()).tools;
   assert.match(tools.find(t => t.name === 'get_logs').description, /ready: \{readinessFieldId: value\}/);
   const names = tools.map(t => t.name).sort();
-  assert.deepEqual([...names].sort(), ['delete_program', 'get_logs', 'get_program', 'list_blocks', 'list_program_versions', 'program_format', 'restore_program_version', 'save_profile', 'save_program', 'get_profile', 'list_templates', 'get_template'].sort());
+  assert.deepEqual([...names].sort(), ['delete_program', 'edit_program', 'get_logs', 'get_program', 'list_blocks', 'list_program_versions', 'program_format', 'restore_program_version', 'save_profile', 'save_program', 'get_profile', 'list_templates', 'get_template'].sort());
 
   const blocks = JSON.parse((await call(client, 'list_blocks')).body);
   assert.deepEqual(blocks.blocks.map(b => b.id), ['next-block-20261221'], 'only stored programs: there is no built-in block');
@@ -232,7 +245,7 @@ test('access tokens expire; refresh rotates and old refresh tokens fail', async 
   assert.equal(refreshed.status, 200);
   const second = await refreshed.json();
   const client = await mcpClient(second.access_token);
-  assert.equal((await client.listTools()).tools.length, 12);
+  assert.equal((await client.listTools()).tools.length, 13);
   await client.close();
   const reused = await postForm('/token', {grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: id});
   assert.equal(reused.status, 400);
@@ -256,6 +269,7 @@ test('program_format explains final loads, views, rest times, readiness and the 
   assert.match(f, /Percentages are not accepted/);
   assert.match(f, /views\?:/);
   assert.match(f, /keep the ids of exercises that were logged/);
+  assert.match(f, /To change a saved block, use edit_program/);
   await client.close();
 });
 
@@ -333,6 +347,81 @@ test('a save gives the program a new revision, and a revision copied into the pl
   await client.close();
 });
 
+// A two-set block saved through save_program, as edit_program finds it; returns its revision.
+async function savedForEdit(client, id) {
+  const plan = {...WINTER, name: 'Editable', start: '2027-11-01', days: {'w1-mon': {type: 'train', title: 'Upper', items: [
+    {id: 'bench', name: 'Bench Press', track: 'Bench', sets: [{load: 100, reps: 3}, {load: 90, reps: 5}]},
+    {id: 'row', name: 'Row', sets: [{load: 60, reps: 10}]}]}}};
+  await call(client, 'save_program', {id, program: plan});
+  return JSON.parse((await call(client, 'get_program', {id})).body).revision;
+}
+
+test('edit_program changes one set, records the reason, keeps the old version and returns the new revision', async () => {
+  const client = await connected();
+  const revision = await savedForEdit(client, 'editable');
+  const r = await call(client, 'edit_program', {id: 'editable', revision, reason: 'W1 bench -2.5 kg: last top set RPE 9.5',
+    ops: [{op: 'update_set', day: 'w1-mon', exercise: 'bench', set: 1, fields: {load: 97.5}}]});
+  assert.equal(r.isError, false, r.body);
+  const body = JSON.parse(r.body);
+  assert.deepEqual(body.changed, ['w1-mon']);
+  assert.notEqual(body.revision, revision);
+  assert.deepEqual(programStore.editable.days['w1-mon'].items[0].sets, [{load: 97.5, reps: 3}, {load: 90, reps: 5}]);
+  assert.deepEqual(programStore.editable.lastChange, {at: new Date(clock).toISOString(), reason: 'W1 bench -2.5 kg: last top set RPE 9.5'});
+  assert.equal(history[body.previousVersion].program.days['w1-mon'].items[0].sets[0].load, 100);
+  delete programStore.editable;
+  await client.close();
+});
+
+test('edit_program with an old revision saves nothing and says to read the block again', async () => {
+  const client = await connected();
+  const revision = await savedForEdit(client, 'editable');
+  await call(client, 'edit_program', {id: 'editable', revision, ops: [{op: 'remove_set', day: 'w1-mon', exercise: 'bench', set: 2}]});
+  const r = await call(client, 'edit_program', {id: 'editable', revision, ops: [{op: 'remove_exercise', day: 'w1-mon', exercise: 'row'}]});
+  assert.equal(r.isError, true);
+  assert.match(r.body, /changed since revision .* Call get_program again/);
+  assert.equal(programStore.editable.days['w1-mon'].items.length, 2, 'the second edit was not applied');
+  delete programStore.editable;
+  await client.close();
+});
+
+test('edit_program dry_run shows the changed days and fields with both values, and saves nothing', async () => {
+  const client = await connected();
+  const revision = await savedForEdit(client, 'editable');
+  const r = await call(client, 'edit_program', {id: 'editable', revision, dry_run: true, ops: [
+    {op: 'move_exercise', day: 'w1-mon', exercise: 'row', before: 'bench'},
+    {op: 'set_plan_field', field: 'name', value: 'Peak'}]});
+  assert.equal(r.isError, false, r.body);
+  const {saved, changes} = JSON.parse(r.body);
+  assert.equal(saved, false);
+  assert.deepEqual(changes.map(c => c.field ?? c.day), ['name', 'w1-mon']);
+  assert.deepEqual(changes[0], {field: 'name', before: 'Editable', after: 'Peak'});
+  assert.deepEqual(changes[1].after.items.map(it => it.id), ['row', 'bench']);
+  assert.equal(programStore.editable.name, 'Editable');
+  assert.equal(JSON.parse((await call(client, 'get_program', {id: 'editable'})).body).revision, revision, 'a dry run is not a write');
+  delete programStore.editable;
+  await client.close();
+});
+
+test('edit_program refuses an op that cannot apply, or a result the plan checks refuse, naming why, and saves nothing', async () => {
+  const client = await connected();
+  const revision = await savedForEdit(client, 'editable');
+  const bad = await call(client, 'edit_program', {id: 'editable', revision, ops: [
+    {op: 'update_set', day: 'w1-mon', exercise: 'bench', set: 1, fields: {load: 95}},
+    {op: 'update_set', day: 'w1-mon', exercise: 'squat', set: 1, fields: {load: 140}}]});
+  assert.equal(bad.isError, true);
+  assert.match(bad.body, /op 2 \(update_set\): no exercise "squat" in w1-mon/);
+  const invalid = await call(client, 'edit_program', {id: 'editable', revision, ops: [{op: 'update_set', day: 'w1-mon', exercise: 'bench', set: 1, fields: {load: -5}}]});
+  assert.equal(invalid.isError, true);
+  assert.match(invalid.body, /after the edit: w1-mon exercise 1 set 1:/);
+  const dry = await call(client, 'edit_program', {id: 'editable', revision, dry_run: true, ops: [{op: 'set_plan_field', field: 'views', value: {compare: [{label: 'Sleep', metric: 'checkin:sleep'}]}}]});
+  assert.match(dry.body, /Would not save[\s\S]*after the edit: views compare row 1: checkin:sleep: no check-in field/);
+  assert.equal(programStore.editable.days['w1-mon'].items[0].sets[0].load, 100);
+  assert.equal((await call(client, 'edit_program', {id: 'missing', revision, ops: [{op: 'remove_day', day: 'w1-mon'}]})).isError, true);
+  assert.equal((await call(client, 'edit_program', {id: 'editable', revision, ops: [{op: 'rename'}]})).isError, true, 'an unknown op is refused by the schema');
+  delete programStore.editable;
+  await client.close();
+});
+
 test('save_program records a reason as lastChange; a save without one clears it, and a lastChange in the document is ignored', async () => {
   const client = await connected();
   const plan = {...WINTER, name: 'Reasoned', start: '2027-10-04'};
@@ -358,7 +447,7 @@ test('the review_week prompt is listed and gives the steps, with today, the bloc
   assert.equal(named.messages[0].role, 'user');
   assert.match(t, new RegExp(`Today is ${new Date(clock).toISOString().slice(0, 10)}`));
   assert.match(t, /Block: "hlm"\. Week: week 4\./);
-  for (const step of [/get_profile, get_program/, /ready in each session/, /plan's own rules/, /Keep exercise ids unchanged/, /Only when I agree, call save_program/])
+  for (const step of [/get_profile, get_program/, /ready in each session/, /plan's own rules/, /Keep exercise ids unchanged/, /Only when I agree, call edit_program/, /Do not resend the whole plan/])
     assert.match(t, step);
   const plain = (await client.getPrompt({name: 'review_week', arguments: {}})).messages[0].content.text;
   assert.match(plain, /Block: the one running today \(call list_blocks\)\. Week: the last week with logged sessions\./);
