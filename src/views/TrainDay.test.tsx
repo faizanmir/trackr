@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import {cleanup, render, screen} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach, expect, test, vi} from 'vitest';
 import {planBlock} from '../model/block';
@@ -225,4 +225,46 @@ test('Back and Next open the cards either side; Back is off on the first card, N
 test('a card number outside the deck shows the nearest card', () => {
   setup(1, 0, {}, block, 9);
   expect(screen.getByText('5 / 5 · Finish')).toBeTruthy();
+});
+
+const swipe = (from: [number, number], to: [number, number], on: Element = document.getElementById('deck')!) => {
+  fireEvent.pointerDown(on, {clientX: from[0], clientY: from[1]});
+  fireEvent.pointerUp(on, {clientX: to[0], clientY: to[1]});
+};
+
+test('swiping left opens the next card and swiping right the one before', () => {
+  const {actions} = setup(1, 0, {}, block, 2);
+  swipe([300, 200], [150, 210]);
+  expect(actions.goToCard).toHaveBeenLastCalledWith(3);
+  swipe([100, 200], [200, 190]);
+  expect(actions.goToCard).toHaveBeenLastCalledWith(1);
+});
+
+test('a short or mostly vertical drag is not a swipe, nor is one that starts in a field', () => {
+  const {actions} = setup(1, 0, {}, block, 1);
+  swipe([300, 200], [250, 200]);
+  swipe([300, 100], [200, 400]);
+  swipe([300, 200], [100, 200], screen.getByLabelText('Bench set 1 weight'));
+  expect(actions.goToCard).not.toHaveBeenCalled();
+});
+
+test('swiping past either end of the deck does nothing', () => {
+  const first = setup(1, 0);
+  swipe([100, 200], [300, 200]);
+  expect(first.actions.goToCard).not.toHaveBeenCalled();
+  first.unmount();
+  const last = setup(1, 0, {}, block, 4);
+  swipe([300, 200], [100, 200]);
+  expect(last.actions.goToCard).not.toHaveBeenCalled();
+});
+
+test('the arrow keys move the deck, except while typing in a field', async () => {
+  const {actions} = setup(1, 0, {}, block, 1);
+  await userEvent.keyboard('{ArrowRight}');
+  expect(actions.goToCard).toHaveBeenLastCalledWith(2);
+  await userEvent.keyboard('{ArrowLeft}');
+  expect(actions.goToCard).toHaveBeenLastCalledWith(0);
+  await userEvent.click(screen.getByLabelText('Bench set 1 weight'));
+  await userEvent.keyboard('{ArrowLeft}{ArrowRight}');
+  expect(actions.goToCard).toHaveBeenCalledTimes(2);
 });

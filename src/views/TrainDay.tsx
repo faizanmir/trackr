@@ -1,5 +1,7 @@
 // The Train tab for one day, as a deck of cards shown one at a time: readiness and warm-up, then one card per exercise,
 // then notes and the done button. A rest or recovery day shows its text, notes and (for recovery) a done button.
+import type {ReactNode} from 'react';
+import {useEffect, useRef} from 'react';
 import type {PlateSetup} from '../model/plates';
 import type {LogKey} from '../../program.js';
 import {dstr} from '../../program.js';
@@ -69,6 +71,7 @@ export function TrainDay(p: TrainDayProps) {
       <span className="muted small" id="sets-count">{`${prog.done}/${prog.total} sets ticked`}</span>
     </div>
     <div className="deck-dots" aria-hidden="true">{cards.map((_, i) => <span key={i} className={i === at ? 'on' : ''} />)}</div>
+    <Swipe onSwipe={dir => { if (at + dir >= 0 && at + dir < cards.length) actions.goToCard(at + dir); }}>
     {card.kind === 'start' && <>
       {block.readiness.length > 0 && <div className="card" id="ready">
         <div className="eyebrow">How do you feel today?</div>
@@ -86,12 +89,44 @@ export function TrainDay(p: TrainDayProps) {
         <button className={'btn ' + (s.done ? 'ok' : '')} id="sess-done" onClick={actions.toggleDone}>{s.done ? '✓ Session complete' : 'Mark session complete'}</button>
       </div>
     </>}
+    </Swipe>
     <div className="deck-nav">
       <button className="btn ghost" id="card-prev" disabled={at === 0} onClick={() => actions.goToCard(at - 1)}>← Back</button>
       <button className="btn" id="card-next" disabled={at === cards.length - 1} onClick={() => actions.goToCard(at + 1)}>
         {at + 1 < cards.length ? `Next: ${cardTitle(cards[at + 1])} →` : 'Next →'}</button>
     </div>
   </>;
+}
+
+// Fewer pixels than this sideways is a tap or a scroll, not a swipe.
+const SWIPE_MIN = 60;
+const typing = (el: Element | null) => !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el as HTMLElement).isContentEditable);
+
+/**
+ * The cards, moved on by a sideways swipe across them or by the left and right arrow keys: -1 back, +1 on. A swipe
+ * that starts in a field, or a key pressed while typing, is left alone so text can be selected and edited.
+ */
+function Swipe({onSwipe, children}: {onSwipe(dir: -1 | 1): void; children: ReactNode}) {
+  const start = useRef<{x: number; y: number} | null>(null);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || typing(document.activeElement)) return;
+      if (e.key === 'ArrowLeft') onSwipe(-1);
+      else if (e.key === 'ArrowRight') onSwipe(1);
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [onSwipe]);
+  return <div className="deck" id="deck"
+    onPointerDown={e => { start.current = typing(e.target as Element) ? null : {x: e.clientX, y: e.clientY}; }}
+    onPointerCancel={() => { start.current = null; }}
+    onPointerUp={e => {
+      const s = start.current;
+      start.current = null;
+      if (!s) return;
+      const dx = e.clientX - s.x, dy = e.clientY - s.y;
+      if (Math.abs(dx) >= SWIPE_MIN && Math.abs(dx) > 2 * Math.abs(dy)) onSwipe(dx < 0 ? 1 : -1);
+    }}>{children}</div>;
 }
 
 function cardTitle(c: Card): string {
