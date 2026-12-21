@@ -334,6 +334,92 @@ function plateErrors(v){
     for(const k of Object.keys(x))if(k!=='weight'&&k!=='pairs')e.push(`${at}: ${k} is not a plate field`)});
   return e}
 
+// ---------- Plan edits ----------
+// Named edits to a stored plan, used by the MCP edit_program tool so Claude sends only what changes. Days are named by key
+// ("w5-mon"), exercises by id and sets by number from 1. The ops run in order on a copy; the first one that can't apply stops
+// the edit. The result still has to pass validateProgram and strictPlanErrors before it is saved.
+// A field given as null is removed. An exercise id can't be changed: logs are keyed by it.
+export const PLAN_OPS=['update_set','add_set','remove_set','update_exercise','add_exercise','remove_exercise','move_exercise',
+  'set_day','remove_day','set_plan_field'];
+const SET_KEYS=[...SET_FIELDS,'rest','opt'];
+const EXERCISE_KEYS=['name','note','rpe','rest','track','fields','extra','singles'];
+const PLAN_FIELDS=['name','sections','warmup','checkin','readiness','views'];
+const MAX_OPS=200;
+// {plan} with the ops applied, or {errors: [one message naming the op]}; the plan passed in is never changed.
+export function applyPlanOps(plan,ops){
+  if(!isObj(plan))return {errors:['the program must be an object']};
+  if(!Array.isArray(ops)||!ops.length)return {errors:['ops must be a non-empty list']};
+  if(ops.length>MAX_OPS)return {errors:[`at most ${MAX_OPS} ops in one edit`]};
+  const p=JSON.parse(JSON.stringify(plan));
+  for(let i=0;i<ops.length;i++){
+    const o=ops[i],name=isObj(o)&&typeof o.op==='string'?o.op:'?';
+    const err=isObj(o)?applyOp(p,o):'not an object';
+    if(err)return {errors:[`op ${i+1} (${name}): ${err}`]}}
+  return {plan:p}}
+// Applies one op to p in place; returns why it can't, or null.
+function applyOp(p,o){
+  switch(o.op){
+    case 'set_day':{if(!DAYKEY.test(o.day||''))return 'day must look like w1-mon';if(!isObj(o.value))return 'value must be a day object';
+      if(!isObj(p.days))p.days={};p.days[o.day]=o.value;return null}
+    case 'remove_day':{if(!isObj(p.days)||!(o.day in p.days))return `no day "${o.day}"`;delete p.days[o.day];return null}
+    case 'set_plan_field':return setPlanField(p,o.field,o.value);
+  }
+  if(!PLAN_OPS.includes(o.op))return `unknown op; use one of ${PLAN_OPS.join(', ')}`;
+  const day=isObj(p.days)?p.days[o.day]:null;
+  if(!isObj(day))return `no day "${o.day}"`;
+  if(!Array.isArray(day.items))return `${o.day} has no exercises`;
+  const items=day.items;
+  if(o.op==='add_exercise'){
+    if(!isObj(o.exercise)||typeof o.exercise.id!=='string')return 'exercise must be an object with an id';
+    if(items.some(it=>isObj(it)&&it.id===o.exercise.id))return `${o.day} already has exercise "${o.exercise.id}"`;
+    const at=placeAt(items,o);if(typeof at==='string')return at;
+    items.splice(at,0,o.exercise);return null}
+  const xi=items.findIndex(it=>isObj(it)&&it.id===o.exercise);
+  if(xi<0)return `no exercise "${o.exercise}" in ${o.day}`;
+  const ex=items[xi];
+  switch(o.op){
+    case 'remove_exercise':items.splice(xi,1);return null;
+    case 'move_exercise':{if(o.after===o.exercise||o.before===o.exercise)return 'an exercise can\'t be placed next to itself';
+      items.splice(xi,1);const at=placeAt(items,o);if(typeof at==='string'){items.splice(xi,0,ex);return at}
+      items.splice(at,0,ex);return null}
+    case 'update_exercise':return assignFields(ex,o.fields,EXERCISE_KEYS,'exercise');
+  }
+  if(!Array.isArray(ex.sets))return `${o.exercise} has no sets`;
+  if(o.op==='add_set'){
+    if(!isObj(o.values))return 'values must be a set object, e.g. {"load": 100, "reps": 5}';
+    const n=o.at==null?ex.sets.length+1:o.at;
+    if(!Number.isInteger(n)||n<1||n>ex.sets.length+1)return `at must be a set number from 1 to ${ex.sets.length+1}`;
+    const bad=Object.keys(o.values).find(k=>!SET_KEYS.includes(k));if(bad)return `${bad} is not a set field; use ${SET_KEYS.join(', ')}`;
+    ex.sets.splice(n-1,0,o.values);return null}
+  if(!Number.isInteger(o.set)||o.set<1||o.set>ex.sets.length)return `set must be a number from 1 to ${ex.sets.length}`;
+  if(o.op==='remove_set'){ex.sets.splice(o.set-1,1);return null}
+  if(!isObj(ex.sets[o.set-1]))ex.sets[o.set-1]={};
+  return assignFields(ex.sets[o.set-1],o.fields,SET_KEYS,'set')}
+// Copies fields onto target; null removes a field. Refuses keys outside allowed, so an id or the sets can't be replaced here.
+function assignFields(target,fields,allowed,what){
+  if(!isObj(fields)||!Object.keys(fields).length)return 'fields must be an object with at least one field';
+  const bad=Object.keys(fields).find(k=>!allowed.includes(k));
+  if(bad)return `${bad} can't be changed on ${what==='set'?'a set':'an exercise'}; use ${allowed.join(', ')}`;
+  for(const [k,v] of Object.entries(fields)){if(v===null)delete target[k];else target[k]=v}
+  return null}
+// Index to insert at, from after or before (an exercise id); neither means the end.
+function placeAt(items,o){
+  if(o.after!=null&&o.before!=null)return 'give after or before, not both';
+  const ref=o.after??o.before;if(ref==null)return items.length;
+  const i=items.findIndex(it=>isObj(it)&&it.id===ref);
+  if(i<0)return `no exercise "${ref}" to place it ${o.after!=null?'after':'before'}`;
+  return o.after!=null?i+1:i}
+// name, sections, warmup, checkin, readiness, views, or weekMeta.<week>.
+function setPlanField(p,field,value){
+  const wm=/^weekMeta\.(\d+)$/.exec(field||'');
+  if(wm){if(value===null){if(isObj(p.weekMeta))delete p.weekMeta[wm[1]];return null}
+    if(!isObj(value))return 'a weekMeta value must be an object like {"label": "Peak"}';
+    if(!isObj(p.weekMeta))p.weekMeta={};p.weekMeta[wm[1]]=value;return null}
+  if(!PLAN_FIELDS.includes(field))return `field must be one of ${PLAN_FIELDS.join(', ')} or weekMeta.<week>`;
+  if(value===null){if(field==='name')return 'name can\'t be removed';delete p[field];return null}
+  if(value===undefined)return 'value is required (null removes the field)';
+  p[field]=value;return null}
+
 // Every valid program's dates, in date order. Input: {programId: programDoc}.
 export function blockSpans(programs){
   const list=[];

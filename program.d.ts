@@ -154,3 +154,19 @@ export interface Template {
 }
 export function templateErrors(t: unknown): string[];
 
+
+/** One named edit for applyPlanOps. Days by key ("w5-mon"), exercises by id, sets by number from 1; null removes a field. */
+export type PlanOp =
+  | { op: 'update_set'; day: string; exercise: string; set: number; fields: Partial<Record<SetField | 'rest' | 'opt', unknown>> }
+  | { op: 'add_set'; day: string; exercise: string; values: PlanSet; at?: number }
+  | { op: 'remove_set'; day: string; exercise: string; set: number }
+  | { op: 'update_exercise'; day: string; exercise: string; fields: Record<string, unknown> }
+  | { op: 'add_exercise'; day: string; exercise: PlanItem; after?: string; before?: string }
+  | { op: 'remove_exercise'; day: string; exercise: string }
+  | { op: 'move_exercise'; day: string; exercise: string; after?: string; before?: string }
+  | { op: 'set_day'; day: string; value: PlanDay }
+  | { op: 'remove_day'; day: string }
+  | { op: 'set_plan_field'; field: string; value: unknown };
+export const PLAN_OPS: PlanOp['op'][];
+/** The plan with the ops applied in order, or one error naming the first op that couldn't apply. Never changes plan. */
+export function applyPlanOps(plan: unknown, ops: unknown): { plan: Plan; errors?: undefined } | { plan?: undefined; errors: string[] };
