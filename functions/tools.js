@@ -71,13 +71,13 @@ export function createMcpServer({uid, data, now, templates = []}) {
 
   server.registerTool('get_program', {
     title: 'Get a program',
-    description: 'Returns one program document by id (from list_blocks).',
+    description: 'Returns one program document by id (from list_blocks), with its revision: the version that was read.',
     inputSchema: {id: z.string().describe('Program id from list_blocks')},
     annotations: {readOnlyHint: true},
   }, async ({id}) => {
-    const programs = await data.programs(uid);
-    if (!programs[id]) return failure(`No program with id "${id}". Call list_blocks to see the ids.`);
-    return text({id, ...programs[id]});
+    const r = await data.program(uid, id);
+    if (!r) return failure(`No program with id "${id}". Call list_blocks to see the ids.`);
+    return text({id, revision: r.revision, ...r.program});
   });
 
   server.registerTool('get_logs', {
@@ -149,8 +149,10 @@ export function createMcpServer({uid, data, now, templates = []}) {
     annotations: {destructiveHint: true},
   }, async ({id, program, reason}) => {
     // lastChange is written here, never taken from the document: a save without a reason clears an older one.
+    // revision comes from get_program and describes the stored copy, so it is never part of a plan.
     const doc = {...program};
     delete doc.lastChange;
+    delete doc.revision;
     if (reason) doc.lastChange = {at: new Date(now()).toISOString(), reason};
     const outdated = strictPlanErrors(doc);
     if (outdated.length) return failure('Not saved. Problems:\n' + outdated.join('\n'));

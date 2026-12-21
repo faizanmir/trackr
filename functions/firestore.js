@@ -9,6 +9,9 @@ function clean(doc) {
   return rest;
 }
 
+// A document's update time as text, e.g. "1766300000.123456789"; it changes on every write.
+const revisionOf = snap => `${snap.updateTime.seconds}.${String(snap.updateTime.nanoseconds).padStart(9, '0')}`;
+
 export function oauthStore(db) {
   const ref = (kind, id) => db.collection('mcp_' + kind).doc(id);
   return {
@@ -41,6 +44,27 @@ export function trackerData(db) {
     // Merges a profile fragment: fields not in it are kept, nested maxes included.
     saveProfile(uid, fragment) {
       return user(uid).collection('settings').doc('profile').set({...fragment, updatedAt: FieldValue.serverTimestamp()}, {merge: true});
+    },
+    // One program and its revision, or null. The revision is the document's update time, exact to the nanosecond.
+    async program(uid, id) {
+      const s = await user(uid).collection('programs').doc(id).get();
+      return s.exists ? {program: clean(s.data()), revision: revisionOf(s)} : null;
+    },
+    // Changes a stored program in one transaction: edit(program) returns {program} or {errors}. Nothing is written when
+    // the program is missing, its revision is no longer the one given, or edit refuses. The old version goes to
+    // program_history, as with saveProgram.
+    editProgram(uid, id, revision, edit, savedAt) {
+      const ref = user(uid).collection('programs').doc(id);
+      return db.runTransaction(async tx => {
+        const cur = await tx.get(ref);
+        if (!cur.exists) return {status: 'missing'};
+        if (revisionOf(cur) !== revision) return {status: 'stale', revision: revisionOf(cur)};
+        const r = edit(clean(cur.data()));
+        if (r.errors) return {status: 'refused', errors: r.errors};
+        const versionId = archive(tx, uid, id, cur.data(), savedAt);
+        tx.set(ref, {...r.program, updatedAt: FieldValue.serverTimestamp()});
+        return {status: 'saved', versionId, program: r.program};
+      });
     },
     // Writes a program; the version it replaces is first copied to program_history, in the same transaction.
     saveProgram(uid, id, program, savedAt) {

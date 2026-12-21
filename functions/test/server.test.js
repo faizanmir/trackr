@@ -30,13 +30,18 @@ const PROGRAM = {name: 'Next block', start: '2026-12-21', weeks: 2,
 // In-memory tracker data with the same interface as firestore.js trackerData().
 const programStore = {'next-block-20261221': PROGRAM, broken: {name: 'Broken', start: '2026-12-22', weeks: 1, days: {}}};
 const history = {};
+// Each write gives a program a new revision; a program put in programStore directly has revision r0.
+const revisions = {};
+let programWrites = 0;
 const fakeData = {
   programs: async () => structuredClone(programStore),
+  program: async (uid, id) => programStore[id] ? {program: structuredClone(programStore[id]), revision: revisions[id] ?? 'r0'} : null,
   async saveProgram(uid, id, program, savedAt) {
     let versionId = null;
     if (programStore[id]) { versionId = `${id}~${savedAt}`; history[versionId] = {programId: id, savedAt, program: structuredClone(programStore[id])}; }
     const replaced = !!programStore[id];
     programStore[id] = structuredClone(program);
+    revisions[id] = 'r' + ++programWrites;
     return {versionId, replaced};
   },
   async deleteProgram(uid, id, savedAt) {
@@ -208,6 +213,7 @@ test('tools: list_blocks, get_program, get_logs', async () => {
   assert.equal(prog.days['w1-mon'].items[0].sets[0].load.pct, 0.75);
   assert.equal((await call(client, 'get_program', {id: 'missing'})).isError, true);
   assert.equal((await call(client, 'get_program', {id: 'hlm'})).isError, true, 'no program stored at hlm in this fixture');
+  assert.equal(prog.revision, 'r0', 'the revision that was read comes with the program');
 
   const nb = JSON.parse((await call(client, 'get_logs', {block_id: 'next-block-20261221'})).body);
   assert.deepEqual(Object.keys(nb.sessions), ['w1-mon'], 'prefix is removed and unprefixed documents are excluded');
@@ -311,6 +317,19 @@ test('the example plan in program_format can be saved as it is', async () => {
   assert.equal(r.saved, 'example');
   assert.equal(programStore.example.views.charts[0].title, 'Sets done');
   delete programStore.example;
+  await client.close();
+});
+
+test('a save gives the program a new revision, and a revision copied into the plan from get_program is not stored', async () => {
+  const client = await connected();
+  const plan = {...WINTER, name: 'Revised', start: '2027-10-04'};
+  await call(client, 'save_program', {id: 'revised', program: plan});
+  const first = JSON.parse((await call(client, 'get_program', {id: 'revised'})).body);
+  const {id, ...copied} = first;
+  assert.equal((await call(client, 'save_program', {id, program: copied})).isError, false);
+  assert.equal('revision' in programStore.revised, false);
+  assert.notEqual(JSON.parse((await call(client, 'get_program', {id: 'revised'})).body).revision, first.revision);
+  delete programStore.revised;
   await client.close();
 });
 
