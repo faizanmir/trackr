@@ -1,7 +1,7 @@
-// The Train tab as a deck of cards: a start card (readiness and warm-up) when the day has either, one card per
+// The Train tab as a deck of cards: a start card (readiness, the day's exercises and warm-up), one card per
 // exercise, then a finish card (notes and the done button). Which card is open, and where a tick moves it, is worked
 // out here from the plan and the session, so the views only draw.
-import type {Block, BlockItem, TrainDay} from './block';
+import type {BlockItem, TrainDay} from './block';
 import type {Session} from './logs';
 
 export type Card =
@@ -9,9 +9,8 @@ export type Card =
   | {kind: 'exercise'; ex: BlockItem}
   | {kind: 'finish'};
 
-export function dayCards(block: Block, day: TrainDay): Card[] {
-  const start: Card[] = block.readiness.length || block.warmup(day).length ? [{kind: 'start'}] : [];
-  return [...start, ...day.items.map(ex => ({kind: 'exercise' as const, ex})), {kind: 'finish'}];
+export function dayCards(day: TrainDay): Card[] {
+  return [{kind: 'start'}, ...day.items.map(ex => ({kind: 'exercise' as const, ex})), {kind: 'finish'}];
 }
 
 /** A card number kept inside the deck. */

@@ -1,5 +1,5 @@
-// The Train tab for one day, as a deck of cards shown one at a time: readiness and warm-up, then one card per exercise,
-// then notes and the done button. A rest or recovery day shows its text, notes and (for recovery) a done button.
+// The Train tab for one day, as a deck of cards shown one at a time: readiness, the day's exercises and warm-up, then one card per
+// exercise, then notes and the done button. A rest or recovery day shows its text, notes and (for recovery) a done button.
 import type {ReactNode} from 'react';
 import {useEffect, useRef} from 'react';
 import type {PlateSetup} from '../model/plates';
@@ -12,7 +12,8 @@ import {dayProgress} from '../model/stats';
 import {DraftField} from './DraftField';
 import {Exercise} from './ExerciseCard';
 import type {Card} from '../model/cards';
-import {clampCard, dayCards} from '../model/cards';
+import {clampCard, dayCards, exerciseComplete} from '../model/cards';
+import {plainText, prescription} from '../model/train';
 import {FieldForm} from './FieldForm';
 import type {Records} from '../model/records';
 
@@ -70,7 +71,7 @@ export function TrainDay(p: TrainDayProps) {
       </div>
     </>;
   }
-  const prog = dayProgress(block, logs, w, d), cards = dayCards(block, day), at = clampCard(p.card, cards.length), card = cards[at];
+  const prog = dayProgress(block, logs, w, d), cards = dayCards(day), at = clampCard(p.card, cards.length), card = cards[at];
   return <>{head}
     <div className="deck-top">
       <span className="eyebrow" id="card-pos">{`${at + 1} / ${cards.length} · ${cardTitle(card)}`}</span>
@@ -84,6 +85,7 @@ export function TrainDay(p: TrainDayProps) {
         <FieldForm fields={block.readiness} values={s.ready || {}} inputId={id => `rd-${id}-${w}-${d}`} rateId={(id, n) => `rd-${id}-${w}-${d}-${n}`}
           set={actions.setReady} commit={actions.commit} />
       </div>}
+      <Overview block={block} day={day} s={s} />
       <Warmup block={block} day={day} s={s} actions={actions} />
     </>}
     {card.kind === 'exercise' && <div className="card" key={card.ex.id}><Exercise {...p} ex={card.ex} s={s} /></div>}
@@ -136,7 +138,16 @@ function Swipe({onSwipe, children}: {onSwipe(dir: -1 | 1): void; children: React
 }
 
 function cardTitle(c: Card): string {
-  return c.kind === 'exercise' ? c.ex.name : c.kind === 'start' ? 'Warm-up' : 'Finish';
+  return c.kind === 'exercise' ? c.ex.name : c.kind === 'start' ? 'Overview' : 'Finish';
+}
+
+/** Every exercise of the day with its prescription, in plan order; a finished one is checked off. */
+function Overview({block, day, s}: {block: Block; day: TrainDayPlan; s: Session}) {
+  return <div className="card" id="overview"><div className="eyebrow" style={{marginBottom: '8px'}}>Exercises</div>
+    <div className="ex">{day.items.map(ex => <div className="exh" key={ex.id}>
+      <span className="exn">{exerciseComplete(ex, s) ? '✓ ' : ''}{ex.name}</span><span className="rx">{plainText(prescription(block, ex))}</span>
+    </div>)}</div>
+  </div>;
 }
 
 function Warmup({block, day, s, actions}: {block: Block; day: TrainDayPlan; s: Session; actions: TrainDayActions}) {

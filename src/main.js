@@ -152,7 +152,7 @@ const restActions={
 // The Train tab shows one card of the day at a time. S.view.card remembers the card the lifter moved to, with the
 // block, week and day it belongs to; on any other day the deck opens where model/cards says.
 function deck(){const {week:w,day:d}=S.view,day=B.day(w,d);if(day.type!=='train')return null;
-  const cards=dayCards(B,day),key=`${B.id}~${w}~${d}`,c=S.view.card;
+  const cards=dayCards(day),key=`${B.id}~${w}~${d}`,c=S.view.card;
   return {cards,key,at:c&&c.key===key?clampCard(c.i,cards.length):openingCard(cards,getSess(w,d))}}
 const setCard=(key,i)=>{S.view.card={key,i}};
 // Moves to the next card when a tick completed its exercise. dk and was are read before the tick is stored: after it,

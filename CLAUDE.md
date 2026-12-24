@@ -77,7 +77,7 @@ The live app is in daily use with real Firestore data and real Google sign-in.
 
 **`src/views/`:**
 - Layout and screens: `Shell` (header, tabs, week and day strips, footer), `Gate`, `EmptyState`, `Profile`.
-- Tabs, in order: `TrainDay` (a deck: start card, one `ExerciseCard` per exercise, finish card), `WeekLog`, `CompareTab`, `RecordsTab`, `BlockTab`, `Rules`.
+- Tabs, in order: `TrainDay` (a deck: start card with readiness, the day's exercise overview and warm-up; one `ExerciseCard` per exercise; finish card), `WeekLog`, `CompareTab`, `RecordsTab`, `BlockTab`, `Rules`.
 - Parts: `RestTimer`, `ChangeBanner`, `FieldForm` (check-in and readiness), `TemplatesCard`, `UploadCard`, `DataCard`,
   `BadPrograms`, `Charts`, `DraftField`.
 
@@ -118,7 +118,7 @@ backup but never read. Local storage keys: `trackr-view` (last tab), `trackr-see
   then merge-writes only the changed fields.
   - **Read prior values (e.g. `done`) before patching.**
   - Signing out sends any edit still waiting first.
-- **Train deck:** `S.view.card` is `{key: "<block>~<week>~<day>", i}`; on any other day the deck opens where
+- **Train deck:** every training day starts with the start card, for its overview. `S.view.card` is `{key: "<block>~<week>~<day>", i}`; on any other day the deck opens where
   `openingCard` says. Ticking the last required set of an exercise moves to the next card; typing never does.
 - **Reads:** a document with an unsent edit ignores incoming snapshots.
   - A snapshot with no document changes doesn't redraw, after its collection's first.
@@ -172,7 +172,7 @@ firebase functions:log --only mcp                   # server logs
     --moduleResolution bundler --target es2022 --lib es2022,dom,dom.iterable --types vite/client src/main.js \
     | grep -E "TS1[0-9]{3}:|TS2304|TS2552|TS2305|TS2724|TS5|TS2554"
   ```
-- **Last results:** 353 app tests and 90 server tests, all passing. The build warns that the bundle (~680 kB) is over 500 kB; this is known and harmless.
+- **Last results:** 358 app tests and 90 server tests, all passing. The build warns that the bundle (~680 kB) is over 500 kB; this is known and harmless.
 
 ## Working rules for this repo
 

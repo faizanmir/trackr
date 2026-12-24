@@ -8,19 +8,19 @@ import {testPlan} from './test-plan';
 
 const block = planBlock('t', testPlan());
 const monday = block.day(1, 0) as TrainDay;
-const kinds = (b = block, day = monday) => dayCards(b, day).map(c => c.kind === 'exercise' ? c.ex.id : c.kind);
+const kinds = (day = monday) => dayCards(day).map(c => c.kind === 'exercise' ? c.ex.id : c.kind);
 const done = (sets: Record<string, number[]>): Session =>
   ({sets: Object.fromEntries(Object.entries(sets).map(([id, ss]) => [id, Object.fromEntries(ss.map(i => [i, {done: true}]))]))});
 
-test('a day with a warm-up starts with a start card, then one card per exercise, then a finish card', () => {
+test('a day starts with a start card, then one card per exercise, then a finish card', () => {
   expect(kinds()).toEqual(['start', 'bench', 'row', 'dips', 'finish']);
 });
 
-test('a day with no warm-up and no readiness has no start card', () => {
+test('a day with no warm-up and no readiness still has a start card, for the overview', () => {
   const p: Plan = testPlan();
   delete p.warmup;
   const b = planBlock('t', p);
-  expect(kinds(b, b.day(2, 0) as TrainDay)).toEqual(['bench-single', 'finish']);
+  expect(kinds(b.day(2, 0) as TrainDay)).toEqual(['start', 'bench-single', 'finish']);
 });
 
 test('a card number is kept inside the deck', () => {
@@ -41,7 +41,7 @@ test('an exercise whose sets are all optional is complete when all are ticked', 
 });
 
 test('a day opens on the first card until a set is ticked, then on the first exercise with work left', () => {
-  const cards = dayCards(block, monday);
+  const cards = dayCards(monday);
   expect(openingCard(cards, undefined)).toBe(0);
   expect(openingCard(cards, {notes: 'x'})).toBe(0);
   expect(openingCard(cards, done({bench: [0]}))).toBe(1);

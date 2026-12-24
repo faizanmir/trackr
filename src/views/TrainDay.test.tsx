@@ -71,6 +71,34 @@ test('each exercise card shows its prescription, with numbers in bold', () => {
   expect(container.querySelector('.row .tg strong')?.textContent).toBe('75');
 });
 
+const overview = (c: Element) => [...c.querySelectorAll('#overview .exh')].map(e => [...e.children].map(x => x.textContent));
+
+test('the first card lists every exercise of the day with its prescription, in plan order', () => {
+  const {container} = setup(1, 0);
+  expect(screen.getByText('1 / 5 · Overview')).toBeTruthy();
+  expect(overview(container)).toEqual([['Bench', '3 × 5/3/10 · ramp'], ['Row', '1 × 8 · RPE 8'], ['Dips', '1 × 8-10 · Bodyweight']]);
+});
+
+test('the overview lists a single cardio exercise by its time and distance', () => {
+  expect(overview(setup(1, 3).container)).toEqual([['Easy run', '1 × 30:00 · 5 km']]);
+});
+
+test('the overview checks off an exercise once its required sets are ticked, not before', () => {
+  const sets = {bench: {'0': {done: true}, '1': {done: true}}, row: {'0': {w: '60'}}};
+  const {container} = setup(1, 0, {'t~w1-mon': {sets}});
+  expect(overview(container).map(x => x[0])).toEqual(['✓ Bench', 'Row', 'Dips']);
+});
+
+test('a day with no readiness and no warm-up opens with the overview alone', () => {
+  const {container} = setup(2, 0, {}, planBlock('t', {...plan, warmup: undefined}));
+  expect([...container.querySelectorAll('.card')].map(c => c.id)).toEqual(['overview']);
+  expect(overview(container)).toEqual([['Bench singles', 'up to 1 singles']]);
+});
+
+test('the overview is only on the first card', () => {
+  expect(setup(1, 0, {}, block, 1).container.querySelector('#overview')).toBeNull();
+});
+
 test('typing a set field sends the trimmed value', async () => {
   const {actions} = setup(1, 0, {}, block, 1);
   await userEvent.type(screen.getByLabelText('Bench set 1 weight'), '80 ');
